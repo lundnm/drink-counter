@@ -1,0 +1,183 @@
+/* Drink Counter layout. Look and controls come from kit/px.css (8-bit kit).
+   Everything app-specific is scoped under .dc so the app can later sit
+   inside the modular HUD next to other apps.
+
+   Rules (docs/PLATFORM.md): #000 canvas (transparent on the glasses), bright
+   text on bounded surfaces, sizes derived from the viewport, controls kept
+   away from the edges, nothing layered over a control. */
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  background: #000;
+}
+body {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--px-fg);
+}
+
+.dc {
+  --dc-pad: clamp(20px, 4vmin, 32px);
+  --dc-gap: clamp(12px, 2.67vmin, 20px);
+  position: relative;
+  inline-size: 100%;
+  block-size: 100%;
+  font-size: var(--px-fs-s);
+  color: var(--px-fg);
+}
+.dc [hidden] { display: none !important; }
+.dc h1, .dc p, .dc dl, .dc dd { margin: 0; }
+
+/* One screen at a time: header, one flexible region, a bottom row. */
+.dc-screen {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--dc-gap);
+  inline-size: 100%;
+  block-size: 100%;
+  padding: var(--dc-pad);
+}
+.dc-main {
+  min-block-size: 0;
+  display: grid;
+}
+
+.dc-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--dc-gap);
+  min-inline-size: 0;
+  padding-inline: var(--px-bw);
+}
+.dc-title { font-size: var(--px-fs-m); font-weight: 700; line-height: 1.2; }
+.dc-tonight { font-size: var(--px-fs-m); font-weight: 700; line-height: 1.1; white-space: nowrap; }
+.dc-tonight__n { font-size: var(--px-fs-l); color: var(--px-yellow); }
+.dc-save-warn {
+  flex: none;
+  padding: 0.1em 0.4em;
+  border: var(--px-bw) dashed var(--px-peach);
+  font-size: var(--px-fs-s);
+  color: var(--px-peach);
+  white-space: nowrap;
+}
+.dc-save-warn:not([hidden]) + .dc-status { display: none; }
+.dc-status {
+  min-inline-size: 0;
+  font-size: var(--px-fs-s);
+  color: var(--px-peach);
+  text-align: end;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+}
+
+/* A row of pixel buttons that share the width. */
+.dc-row {
+  display: flex;
+  gap: var(--dc-gap);
+  min-inline-size: 0;
+}
+.dc-row > * { flex: 1 1 0; min-inline-size: 0; }
+.dc-foot .dc-undo { flex-grow: 1.7; }
+
+/* ---- Home: 2x2 glass grid */
+.dc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: var(--dc-gap);
+  min-block-size: 0;
+}
+.dc-glass {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "label label" "art count";
+  align-items: center;
+  justify-items: start;
+  column-gap: calc(var(--dc-gap) * 1.25);
+  row-gap: calc(var(--dc-gap) * 0.5);
+  inline-size: auto;
+  block-size: auto;
+  min-block-size: 0;
+  padding: calc(var(--dc-gap) * 0.75) var(--dc-gap);
+  text-align: start;
+}
+.dc-glass__label { grid-area: label; font-size: var(--px-fs-m); line-height: 1.1; }
+.dc-glass__art { grid-area: art; display: block; align-self: end; }
+.dc-glass__count { grid-area: count; align-self: end; font-size: var(--px-fs-xl); line-height: 1; color: var(--px-yellow); }
+.dc-glass:focus .dc-glass__count { color: var(--px-white); }
+
+/* Undo with nothing to undo keeps its place and says why. */
+.dc-undo { white-space: nowrap; }
+
+/* ---- Price step (replaces the grid while open) */
+.dc-step {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto auto;
+  gap: var(--dc-gap);
+  min-block-size: 0;
+}
+.dc-step__hero {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--dc-gap) * 2);
+  min-block-size: 0;
+}
+.dc-step__art { position: relative; }
+.dc-badge { inset-block-start: 16%; inset-inline-start: -20%; transform: rotate(-6deg); }
+.dc-step__what { display: grid; gap: 0.1em; justify-items: start; }
+.dc-step__label { font-size: var(--px-fs-m); line-height: 1.2; }
+.dc-step__count { font-size: var(--px-fs-xl); line-height: 1; color: var(--px-yellow); }
+.dc-sizes .px-btn, .dc-prices .px-btn { padding-inline: 0.4em; }
+.dc-prices .px-btn { line-height: 1.1; }
+.dc-msg { min-block-size: 1.3em; font-size: var(--px-fs-s); color: var(--px-peach); text-align: center; }
+
+/* ---- Stats */
+.dc-dl { display: grid; align-content: start; gap: var(--dc-gap); }
+.dc-stat {
+  display: grid;
+  grid-template-columns: 3.6em minmax(0, 1fr);
+  gap: var(--dc-gap);
+  align-items: baseline;
+  padding-inline: var(--px-bw);
+}
+.dc-stat dt { font-size: var(--px-fs-s); color: var(--px-gray); }
+.dc-stat dd { display: grid; gap: 0.25em; min-inline-size: 0; }
+.dc-v-l { font-size: var(--px-fs-m); line-height: 1.2; color: var(--px-white); }
+.dc-v-s { font-size: var(--px-fs-s); line-height: 1.3; color: var(--px-white); }
+.dc-caveat { font-size: var(--px-fs-s); line-height: 1.3; color: var(--px-white); }
+
+/* ---- Settings */
+.dc-form { display: grid; align-content: start; gap: calc(var(--dc-gap) * 0.75); }
+.dc-label { font-size: var(--px-fs-s); color: var(--px-gray); padding-inline: var(--px-bw); }
+.dc-wide { display: flex; inline-size: auto; }
+.dc-note { font-size: var(--px-fs-s); line-height: 1.3; color: var(--px-peach); padding-inline: var(--px-bw); }
+.dc-form .dc-label:not(:first-child) { margin-block-start: calc(var(--dc-gap) * 0.5); }
+
+/* ---- End-night confirm */
+.dc-confirm { grid-template-rows: minmax(0, 1fr) auto; }
+.dc-confirm__body { align-content: center; justify-items: center; gap: var(--dc-gap); text-align: center; }
+.dc-confirm__q { font-size: var(--px-fs-l); line-height: 1.3; }
+.dc-confirm__sum { font-size: var(--px-fs-m); color: var(--px-yellow); white-space: nowrap; }
+
+/* ---- Price check (over $50), replaces the price step while open */
+.dc-check {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  gap: var(--dc-gap);
+  min-block-size: 0;
+}
+.dc-check__body { display: grid; align-content: center; justify-items: center; gap: 0.3em; text-align: center; }
+.dc-check__q { font-size: var(--px-fs-xl); line-height: 1.1; color: var(--px-yellow); }
+.dc-check__for { font-size: var(--px-fs-s); color: var(--px-gray); }
+.dc-check__row .px-btn { padding-inline: 0.4em; line-height: 1.1; }
+.dc-check__row .dc-check__fix { flex-grow: 2; }
+.dc-check__row[data-single] { justify-content: center; }
+.dc-check__row[data-single] .dc-check__yes { flex: 0 1 50%; }

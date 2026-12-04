@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Drink Counter",
+  "description": "One pinch logs a drink and fills its 8-bit glass; count, pace, tab and a rough BAC are a glance away.",
+  "appearance": {
+    "theme_color": "#FFA300",
+    "icon": {
+      "src": "../icon.png",
+      "type": "monochrome"
+    }
+  }
+}

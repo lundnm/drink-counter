@@ -1,0 +1,70 @@
+// Drink Counter offline shell. After one online load, the app opens even with
+// no signal at the bar. Network first (so a redeploy shows up on the next
+// online launch), cache as the fallback, with a short timeout so a weak
+// signal doesn't stall the launch. Only this app's files and caches.
+
+const PREFIX = 'drink-counter-';
+const CACHE = `${PREFIX}v1`;
+const SHELL = [
+  './',
+  './style.css',
+  './app.js',
+  './kit/px.css',
+  './kit/px-font.woff2',
+  './kit/px-font-bold.woff2',
+  './kit/sprite.js',
+  './kit/glasses.js',
+  './favicon.png',
+];
+const TIMEOUT_MS = 3500;
+const scoped = (p) => new URL(p, self.registration.scope).href;
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE)
+      .then((cache) => cache.addAll(SHELL.map(scoped)))
+      .then(() => self.skipWaiting()),
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    // Navigation preload lets the browser fetch the page itself while the
+    // worker starts, with the page's own request headers.
+    try { if (self.registration.navigationPreload) await self.registration.navigationPreload.enable(); } catch { /* optional */ }
+    const names = await caches.keys();
+    await Promise.all(names.filter((n) => n.startsWith(PREFIX) && n !== CACHE).map((n) => caches.delete(n)));
+  })());
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET' || !req.url.startsWith(self.registration.scope)) return;
+  event.respondWith(networkFirst(event));
+});
+
+async function networkFirst(event) {
+  const req = event.request;
+  const isPage = req.mode === 'navigate';
+  const preload = isPage && event.preloadResponse ? event.preloadResponse : null;
+  if (preload) event.waitUntil(preload.then(() => {}, () => {}));
+  try {
+    const res = await withTimeout((async () => (preload && (await preload)) || fetch(req))(), TIMEOUT_MS);
+    if (res && res.ok) {
+      const copy = res.clone();
+      event.waitUntil(caches.open(CACHE).then((c) => c.put(isPage ? scoped('./') : req, copy)).catch(() => {}));
+    }
+    return res;
+  } catch {
+    const cache = await caches.open(CACHE);
+    const hit = (await cache.match(isPage ? scoped('./') : req, { ignoreSearch: true })) || (isPage ? null : await cache.match(req.url));
+    return hit || Response.error();
+  }
+}
+
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('timeout')), ms);
+    promise.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}

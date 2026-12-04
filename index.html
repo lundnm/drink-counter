@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="One pinch logs a drink and fills its 8-bit glass; count, pace, tab and a rough BAC are a glance away.">
+  <meta name="mrbd-web-app-capable" content="yes">
+  <meta name="application-name" content="Drink Counter">
+  <title>Drink Counter</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="preload" href="kit/px-font-bold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="kit/px.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app" class="dc px-font" data-app="drink-counter">
+
+    <!-- HOME: tonight's total, four glasses, Undo and Stats.
+         While a drink's price step is open it replaces the glasses and the
+         bottom row (nothing is hidden underneath it). -->
+    <section class="dc-screen dc-home" data-screen="home" aria-labelledby="dc-home-title">
+      <header class="dc-head">
+        <h1 id="dc-home-title" class="dc-tonight"><span class="dc-tonight__label">TONIGHT</span> <span id="dc-total" class="dc-tonight__n">0</span></h1>
+        <p id="dc-save-warn" class="dc-save-warn" role="alert" hidden>NOT SAVED</p>
+        <p id="dc-status" class="dc-status" role="status" aria-live="polite"></p>
+      </header>
+
+      <div class="dc-main">
+        <div id="dc-grid" class="dc-grid">
+          <button type="button" class="px-btn dc-glass" id="dc-log-beer" data-type="beer">
+            <span class="dc-glass__label">BEER</span>
+            <span class="dc-glass__art" data-art="beer"></span>
+            <span class="dc-glass__count" data-count="beer">0</span>
+          </button>
+          <button type="button" class="px-btn dc-glass" id="dc-log-shot" data-type="shot">
+            <span class="dc-glass__label">SHOT</span>
+            <span class="dc-glass__art" data-art="shot"></span>
+            <span class="dc-glass__count" data-count="shot">0</span>
+          </button>
+          <button type="button" class="px-btn dc-glass" id="dc-log-cocktail" data-type="cocktail">
+            <span class="dc-glass__label">COCKTAIL</span>
+            <span class="dc-glass__art" data-art="cocktail"></span>
+            <span class="dc-glass__count" data-count="cocktail">0</span>
+          </button>
+          <button type="button" class="px-btn dc-glass" id="dc-log-wine" data-type="wine">
+            <span class="dc-glass__label">WINE</span>
+            <span class="dc-glass__art" data-art="wine"></span>
+            <span class="dc-glass__count" data-count="wine">0</span>
+          </button>
+        </div>
+
+        <!-- Price step: size row above price row, so one swipe up reaches size.
+             The remembered price sits in the middle column, straight under
+             DOUBLE, so a double at a remembered price is pinch, swipe up,
+             pinch, pinch. -->
+        <div id="dc-step" class="dc-step" hidden>
+          <div class="dc-step__hero">
+            <div class="dc-step__art"><span id="dc-step-art"></span><span id="dc-badge" class="px-badge dc-badge" hidden></span></div>
+            <p class="dc-step__what"><span id="dc-step-label" class="dc-step__label">BEER</span> <span id="dc-step-count" class="dc-step__count">1</span></p>
+          </div>
+          <div class="dc-row dc-sizes" role="group" aria-label="Size">
+            <button type="button" class="px-btn dc-size" id="dc-size-1" data-size="1" aria-pressed="true">SINGLE</button>
+            <button type="button" class="px-btn dc-size" id="dc-size-2" data-size="2" aria-pressed="false">DOUBLE</button>
+            <button type="button" class="px-btn dc-size" id="dc-size-3" data-size="3" aria-pressed="false">TRIPLE</button>
+          </div>
+          <div class="dc-row dc-prices" role="group" aria-label="Price">
+            <label class="px-btn px-field dc-price dc-type-price"><span aria-hidden="true">TYPE PRICE</span><input id="dc-price-input" type="text" autocomplete="off" spellcheck="false" aria-label="Type a price"></label>
+            <button type="button" class="px-btn dc-price" id="dc-quick-price" hidden>$0.00</button>
+            <button type="button" class="px-btn dc-price" id="dc-skip">SKIP</button>
+          </div>
+          <p id="dc-step-msg" class="dc-msg" role="status" aria-live="polite"></p>
+        </div>
+
+        <!-- Price check (typed price over $50): replaces the price step while
+             open. The likely fix has focus, so a reflex pinch doesn't add $750. -->
+        <div id="dc-check" class="dc-check" hidden>
+          <div class="dc-check__body">
+            <p id="dc-check-amount" class="dc-check__q">$0.00?</p>
+            <p id="dc-check-for" class="dc-check__for">FOR 1× BEER</p>
+          </div>
+          <div id="dc-check-row" class="dc-row dc-check__row">
+            <button type="button" class="px-btn dc-check__yes" id="dc-check-yes">YES</button>
+            <button type="button" class="px-btn dc-check__fix" id="dc-check-fix">DID YOU MEAN $0.00?</button>
+          </div>
+          <p class="dc-msg">BACK TO CANCEL</p>
+        </div>
+      </div>
+
+      <footer id="dc-foot" class="dc-row dc-foot">
+        <button type="button" class="px-btn dc-undo" id="dc-undo" aria-disabled="true">NOTHING TO UNDO</button>
+        <button type="button" class="px-btn" id="dc-open-stats">STATS</button>
+      </footer>
+    </section>
+
+    <!-- STATS: pace, tab, BAC with its caveat. -->
+    <section class="dc-screen dc-stats" data-screen="stats" aria-labelledby="dc-stats-title" hidden>
+      <header class="dc-head">
+        <h1 id="dc-stats-title" class="dc-title">STATS</h1>
+      </header>
+      <div class="dc-main">
+        <dl class="dc-dl">
+          <div class="dc-stat">
+            <dt>PACE</dt>
+            <dd><span id="dc-pace-last" class="dc-v-s">NO DRINKS YET</span><span id="dc-pace-rate" class="dc-v-l" hidden></span></dd>
+          </div>
+          <div class="dc-stat">
+            <dt>TAB</dt>
+            <dd><span id="dc-tab" class="dc-v-l">$0.00</span></dd>
+          </div>
+          <div class="dc-stat">
+            <dt>BAC</dt>
+            <dd><span id="dc-bac" class="dc-v-l">SET WEIGHT</span><span id="dc-caveat" class="dc-caveat">Only a rough guess, never good enough to decide whether you can drive.</span></dd>
+          </div>
+        </dl>
+      </div>
+      <footer class="dc-row dc-foot">
+        <button type="button" class="px-btn" id="dc-open-settings">SETTINGS</button>
+        <button type="button" class="px-btn" id="dc-end-night">END NIGHT</button>
+      </footer>
+    </section>
+
+    <!-- SETTINGS: weight and sex, used only by the BAC guess. -->
+    <section class="dc-screen dc-settings" data-screen="settings" aria-labelledby="dc-settings-title" hidden>
+      <header class="dc-head">
+        <h1 id="dc-settings-title" class="dc-title">SETTINGS</h1>
+      </header>
+      <div class="dc-main dc-form">
+        <p class="dc-label" id="dc-weight-label">WEIGHT (LB)</p>
+        <label class="px-btn px-field dc-wide"><span id="dc-weight-text" aria-hidden="true">NOT SET</span><input id="dc-weight-input" type="text" autocomplete="off" spellcheck="false" aria-labelledby="dc-weight-label"></label>
+        <p class="dc-label" id="dc-sex-label">SEX</p>
+        <div class="dc-row" role="group" aria-labelledby="dc-sex-label">
+          <button type="button" class="px-btn dc-sex" id="dc-sex-m" data-sex="m" aria-pressed="false">MALE</button>
+          <button type="button" class="px-btn dc-sex" id="dc-sex-f" data-sex="f" aria-pressed="false">FEMALE</button>
+        </div>
+        <p id="dc-settings-msg" class="dc-note" role="status" aria-live="polite">Used only for the BAC guess. Stays on these glasses.</p>
+      </div>
+    </section>
+
+    <!-- END NIGHT confirm: Keep going is focused, so a stray pinch is safe. -->
+    <section class="dc-screen dc-confirm" data-screen="confirm" aria-labelledby="dc-confirm-title" hidden>
+      <div class="dc-main dc-confirm__body">
+        <h1 id="dc-confirm-title" class="dc-confirm__q">END NIGHT? <span id="dc-confirm-sum" class="dc-confirm__sum">0 DRINKS · $0.00</span></h1>
+        <p class="dc-note">Counts, tab, pace and BAC go to 0.</p>
+      </div>
+      <footer class="dc-row dc-foot">
+        <button type="button" class="px-btn" id="dc-keep-going">KEEP GOING</button>
+        <button type="button" class="px-btn" id="dc-confirm-end">END NIGHT</button>
+      </footer>
+    </section>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

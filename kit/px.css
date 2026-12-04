@@ -1,0 +1,234 @@
+/* Glasses Studio 8-bit kit: pixel font, palette, pixel controls, stamps.
+   Reusable by every studio app: copy the kit/ folder and link this file
+   before the app's own stylesheet. Everything here is prefixed px- so it
+   can live inside a bigger page (the future modular HUD) without clashing.
+
+   Additive display rules baked in (docs/PLATFORM.md): black is transparent,
+   so the palette is bright only; no full-screen fills; focus is shown by
+   shape (ring + thicker border + fill), never by color alone. */
+
+@font-face {
+  font-family: "StudioPx";
+  src: url("px-font.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "StudioPx";
+  src: url("px-font-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  /* Palette: a small bright 8-bit set. Every color has enough luminance to
+     show on an additive display (the studio audit wants >= 0.18). */
+  --px-white: #fff1e8;
+  --px-gray: #c2c3c7;
+  --px-glass: #c9f4ff;
+  --px-yellow: #ffec27;
+  --px-amber: #ffa300;
+  --px-peach: #ffccaa;
+  --px-pink: #ff77a8;
+  --px-red: #ff2a5f;
+  --px-green: #00e436;
+  --px-blue: #29adff;
+
+  --px-fg: var(--px-white);
+  --px-fg-2: var(--px-gray);
+  --px-line: var(--px-glass);
+  --px-focus: var(--px-yellow);
+  --px-fill: rgba(255, 241, 232, 0.07);
+  --px-fill-focus: rgba(255, 236, 39, 0.16);
+
+  /* Type steps. The font is a 10-pixel em, so multiples of 10px keep every
+     font pixel a whole number of CSS pixels (20px -> 2px pixels). */
+  --px-fs-s: 20px;
+  --px-fs-m: 30px;
+  --px-fs-l: 40px;
+  --px-fs-xl: 60px;
+
+  /* Sprite pixel sizes (small and large art) and the pixel border width. */
+  --px-u: 6px;
+  --px-u-l: 10px;
+  --px-bw: 4px;
+}
+
+/* Derive the steps from the viewport (600x600 is a target, not a constant),
+   rounded so pixels stay whole. Engines without round() keep the values above. */
+@supports (width: round(down, 1px, 1px)) {
+  :root {
+    --px-fs-s: max(20px, round(down, 3.4vmin, 10px));
+    --px-fs-m: max(20px, round(down, 5.1vmin, 10px));
+    --px-fs-l: max(30px, round(down, 6.8vmin, 10px));
+    --px-fs-xl: max(40px, round(down, 10.2vmin, 10px));
+    --px-u: max(4px, round(down, 1vmin, 1px));
+    --px-u-l: max(6px, round(down, 1.67vmin, 1px));
+    --px-bw: max(3px, round(down, 0.67vmin, 1px));
+  }
+}
+
+.px-font {
+  font-family: "StudioPx", ui-monospace, monospace;
+  font-weight: 700;
+  font-synthesis: none;
+  -webkit-font-smoothing: none;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+
+/* ---- Pixel button: notched 8-bit corners drawn with four offset shadows.
+   Shadows paint outside the box only and never affect hit-testing, so they
+   cannot hide a neighbour from spatial navigation. */
+.px-btn {
+  --c: var(--px-line);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  min-block-size: 2.6em;
+  padding: 0.35em 0.8em;
+  margin: var(--px-bw);
+  border: 0;
+  border-radius: 0;
+  background: var(--px-fill);
+  color: var(--px-fg);
+  font: inherit;
+  font-family: "StudioPx", ui-monospace, monospace;
+  font-weight: 700;
+  font-size: var(--px-fs-s);
+  line-height: 1.2;
+  text-align: center;
+  text-transform: none;
+  cursor: default;
+  box-shadow:
+    0 calc(-1 * var(--px-bw)) 0 0 var(--c),
+    0 var(--px-bw) 0 0 var(--c),
+    calc(-1 * var(--px-bw)) 0 0 0 var(--c),
+    var(--px-bw) 0 0 0 var(--c);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Focus is the cursor: border turns yellow, a square ring appears outside it
+   and the face fills. Shape plus color, so it reads at the display edge. */
+.px-btn:focus,
+.px-field input:focus {
+  --c: var(--px-focus);
+  outline: var(--px-bw) solid var(--px-focus);
+  outline-offset: calc(var(--px-bw) * 2);
+  background: var(--px-fill-focus);
+}
+
+/* A toggle that is chosen: inverted (solid face, cut-out text) plus a check
+   mark, so the state is shape and text, not color alone. */
+.px-btn[aria-pressed="true"] {
+  background: var(--px-white);
+  color: #000;
+}
+.px-btn[aria-pressed="true"]::before {
+  content: "\2713";
+}
+.px-btn[aria-pressed="true"]:focus {
+  background: var(--px-yellow);
+}
+
+/* A control that is present but has nothing to do: dashed look via a
+   dimmer, broken border. It stays focusable so focus never falls off it. */
+.px-btn[aria-disabled="true"] {
+  --c: var(--px-gray);
+  color: var(--px-gray);
+  background: transparent;
+  border: var(--px-bw) dashed var(--px-gray);
+  box-shadow: none;
+}
+.px-btn[aria-disabled="true"]:focus {
+  --c: var(--px-focus);
+  border-color: var(--px-focus);
+  color: var(--px-white);
+  background: var(--px-fill-focus);
+}
+
+/* ---- Composer field styled as a pixel button.
+   Markup: <label class="px-btn px-field"><span>TEXT</span><input type="text"></label>
+   The input sits on top of the face (nothing covers the control) with a
+   transparent background, so the label text underneath shows through. The
+   input is kept empty: the app reads committed text from change/input and
+   shows the result in the span. Empty fields also let left/right leave the
+   field at once instead of walking the caret. */
+.px-field {
+  position: relative;
+}
+.px-field input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font: inherit;
+  cursor: default;
+}
+.px-field input:focus {
+  outline-offset: calc(var(--px-bw) * 3);
+  background: transparent;
+  box-shadow: inset 0 0 0 999px var(--px-fill-focus);
+}
+.px-field:focus-within {
+  --c: var(--px-focus);
+}
+
+/* ---- Sprites (see kit/sprite.js). Size comes from the sprite's own grid
+   (--w x --h pixels) times the pixel unit, so art stays crisp. */
+.px-sprite {
+  display: block;
+  inline-size: calc(var(--w) * var(--sprite-u, var(--px-u)));
+  block-size: calc(var(--h) * var(--sprite-u, var(--px-u)));
+  shape-rendering: crispEdges;
+  overflow: visible;
+}
+.px-sprite--l { --sprite-u: var(--px-u-l); }
+
+/* ---- Badge stamped onto art, e.g. "2x". */
+.px-badge {
+  position: absolute;
+  display: inline-block;
+  padding: 0.15em 0.35em 0.1em;
+  font-family: "StudioPx", ui-monospace, monospace;
+  font-weight: 700;
+  font-size: var(--px-fs-m);
+  line-height: 1;
+  color: #000;
+  background: var(--px-yellow);
+  box-shadow:
+    0 calc(-1 * var(--px-bw)) 0 0 var(--px-white),
+    0 var(--px-bw) 0 0 var(--px-white),
+    calc(-1 * var(--px-bw)) 0 0 0 var(--px-white),
+    var(--px-bw) 0 0 0 var(--px-white);
+}
+.px-badge[hidden] { display: none; }
+.px-stamp { animation: px-stamp 300ms steps(3, jump-none) both; }
+@keyframes px-stamp {
+  from { transform: scale(2.2) rotate(-12deg); }
+  to { transform: scale(1) rotate(-6deg); }
+}
+
+/* Stepped blink, for "this changed" feedback (3 visible steps). */
+.px-blink { animation: px-blink 360ms steps(1, end) 1; }
+@keyframes px-blink {
+  0% { opacity: 1; }
+  33% { opacity: 0.25; }
+  66% { opacity: 1; }
+  100% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .px-stamp, .px-blink { animation: none; }
+}

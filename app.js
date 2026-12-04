@@ -1,0 +1,640 @@
+// Drink Counter for Meta Ray-Ban Display (brief r4).
+//
+// Platform patterns (docs/PLATFORM.md):
+// - Native buttons and inputs; Chromium spatial navigation owns focus movement.
+//   No key listeners at all, so this app never fights the page it lives in.
+// - Screens are history entries (Home -> Stats -> Settings, plus the price
+//   step and the end-night confirm), at most 3 entries deep, under the cap of 5.
+// - Every storage key is prefixed "drink-counter:" and every write can fail.
+// - All time math reads Date.now() at the moment of use, from timestamps, so
+//   the 3-hour night end holds whether the app was open or closed.
+//
+// mount(root) scopes every lookup to its root element so the future modular
+// HUD can host this app as a module. Standalone, it mounts itself below.
+
+import { createSprite, replayClass } from './kit/sprite.js';
+import { GLASSES } from './kit/glasses.js';
+
+const APP = 'drink-counter';
+const TYPES = ['beer', 'shot', 'cocktail', 'wine'];
+const LABEL = { beer: 'BEER', shot: 'SHOT', cocktail: 'COCKTAIL', wine: 'WINE' };
+const SIZES = [1, 2, 3];
+const SCREENS = ['home', 'stats', 'settings', 'confirm'];
+const DEFAULT_FOCUS = { home: 'dc-log-beer', stats: 'dc-open-settings', settings: 'dc-weight-input', confirm: 'dc-keep-going' };
+
+const HOUR_MS = 60 * 60 * 1000;
+const NIGHT_GAP_MS = 3 * HOUR_MS;   // a night ends 3 h after the last drink logged
+const PACE_WAIT_MS = 15 * 60 * 1000; // drinks per hour reads "—" until 15 min after the first drink
+const CHECK_OVER_CENTS = 5000;      // typed prices over $50.00 are double-checked (AC-13)
+const POUR_MS = 1000;               // first pour of a log
+const EXTRA_POUR_MS = 650;          // each extra pour for DOUBLE / TRIPLE
+const STATUS_MS = 4000;
+
+// Rough BAC (Widmark): grams of alcohol / (body weight in grams x r) x 100,
+// minus 0.015 %/h. One SINGLE = one US standard drink = 14 g of alcohol.
+const STD_DRINK_G = 14;
+const LB_TO_G = 453.592;
+const WIDMARK_R = { m: 0.68, f: 0.55 };
+const BURN_PER_HOUR = 0.015;
+const CAVEAT = 'Only a rough guess, never good enough to decide whether you can drive.';
+
+const now = () => Date.now();
+
+// ------------------------------------------------------------------ storage
+function createStore(prefix) {
+  const full = (k) => `${prefix}:${k}`;
+  return {
+    read(k) {
+      let raw = null;
+      try { raw = localStorage.getItem(full(k)); } catch { return undefined; }
+      if (raw === null) return undefined;
+      try { return JSON.parse(raw); } catch {
+        try { localStorage.removeItem(full(k)); } catch { /* storage unavailable */ }
+        return undefined;
+      }
+    },
+    write(k, value) {
+      try { localStorage.setItem(full(k), JSON.stringify(value)); return true; } catch { return false; }
+    },
+  };
+}
+
+const isCents = (v) => Number.isInteger(v) && v >= 0 && v <= 9999999;
+
+function cleanNight(raw) {
+  const list = raw && Array.isArray(raw.drinks) ? raw.drinks : [];
+  const drinks = list
+    .filter((d) => d && TYPES.includes(d.type) && SIZES.includes(d.size) && Number.isFinite(d.t))
+    .map((d, i) => ({ id: typeof d.id === 'string' ? d.id : `d${d.t}-${i}`, type: d.type, size: d.size, price: isCents(d.price) ? d.price : null, t: d.t }));
+  drinks.sort((a, b) => a.t - b.t);
+  return { v: 1, drinks };
+}
+
+function cleanPrices(raw) {
+  const out = {};
+  if (raw && typeof raw === 'object') {
+    for (const t of TYPES) for (const s of SIZES) if (isCents(raw[`${t}:${s}`])) out[`${t}:${s}`] = raw[`${t}:${s}`];
+  }
+  return out;
+}
+
+function cleanProfile(raw) {
+  const w = raw && Number(raw.weightLb);
+  return {
+    weightLb: Number.isFinite(w) && w >= 50 && w <= 800 ? Math.round(w) : null,
+    sex: raw && (raw.sex === 'm' || raw.sex === 'f') ? raw.sex : null,
+  };
+}
+
+// ------------------------------------------------------------------ parsing and formatting
+// Reads a typed price: "$7.50", "7.5", ".5", "7,50" (decimal comma),
+// "1,234" and "1,234.50" or "1.234,50" (thousands separators). With both
+// separators, the last one is the decimal point. With only commas, a comma
+// followed by exactly 3 digits (or several commas) groups thousands; any other
+// comma is a decimal comma. A lone "." is always a decimal point.
+// Returns { cents, hasDecimal } or null. hasDecimal: digits followed a decimal point.
+export function readPrice(text) {
+  const m = String(text).match(/(?:\d|[.,]\d)[\d.,]*/);
+  if (!m) return null;
+  const tok = m[0].replace(/[.,]+$/, '');
+  const lastDot = tok.lastIndexOf('.');
+  const lastComma = tok.lastIndexOf(',');
+  let decimalAt = -1;
+  if (lastDot >= 0 && lastComma >= 0) decimalAt = Math.max(lastDot, lastComma);
+  else if (lastDot >= 0) decimalAt = tok.indexOf('.') === lastDot ? lastDot : -1;
+  else if (lastComma >= 0) {
+    const parts = tok.split(',');
+    const thousands = parts.length > 2 || (parts[1].length === 3 && parts[0].length >= 1 && parts[0].length <= 3);
+    decimalAt = thousands ? -1 : lastComma;
+  }
+  const whole = (decimalAt >= 0 ? tok.slice(0, decimalAt) : tok).replace(/[.,]/g, '');
+  const frac = decimalAt >= 0 ? tok.slice(decimalAt + 1) : '';
+  if (!/^\d*$/.test(frac) || (!whole && !frac)) return null;
+  const cents = Math.round(Number(`${whole || '0'}.${frac || '0'}`) * 100);
+  if (!Number.isFinite(cents) || !isCents(cents)) return null;
+  return { cents, hasDecimal: frac.length > 0 };
+}
+
+export const parsePrice = (text) => { const r = readPrice(text); return r ? r.cents : null; };
+
+// AC-13: the "DID YOU MEAN" fix for a big typed price: the typed number / 100,
+// offered only when no decimal point was typed and the fix is at least $1.00.
+export function priceFix({ cents, hasDecimal }) {
+  if (cents <= CHECK_OVER_CENTS || hasDecimal) return null;
+  const fix = Math.round(cents / 100);
+  return fix >= 100 ? fix : null;
+}
+
+export function parseWeight(text) {
+  const m = String(text).replace(/,/g, '.').match(/\d+(?:\.\d*)?/);
+  if (!m) return null;
+  const v = Math.round(parseFloat(m[0]));
+  return v >= 50 && v <= 800 ? v : null;
+}
+
+const money = (cents) => {
+  const dollars = String(Math.floor(cents / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `$${dollars}.${String(cents % 100).padStart(2, '0')}`;
+};
+
+function agoText(ms) {
+  const min = Math.max(0, Math.floor(ms / 60000));
+  if (min < 60) return `LAST: ${min} MIN AGO`;
+  return `LAST: ${Math.floor(min / 60)} H ${min % 60} MIN AGO`;
+}
+
+// ------------------------------------------------------------------ the night's numbers
+export function totals(drinks) {
+  const byType = { beer: 0, shot: 0, cocktail: 0, wine: 0 };
+  let total = 0;
+  let tab = 0;
+  for (const d of drinks) {
+    byType[d.type] += d.size;
+    total += d.size;
+    if (d.price !== null) tab += d.price;
+  }
+  return { byType, total, tab };
+}
+
+// Drinks per hour since the first drink tonight (a double counts 2, a triple
+// 3). For the first 15 minutes perHour is null and shows as "—" (AC-4), since a
+// rate over a few minutes is meaningless; after that it is the true rate.
+export function pace(drinks, t) {
+  if (!drinks.length) return null;
+  const first = drinks.reduce((m, d) => Math.min(m, d.t), Infinity);
+  const last = drinks.reduce((m, d) => Math.max(m, d.t), -Infinity);
+  const { total } = totals(drinks);
+  const since = t - first;
+  return { sinceLastMs: t - last, perHour: since >= PACE_WAIT_MS ? total / (since / HOUR_MS) : null };
+}
+
+// Widmark, drink by drink: each drink adds its dose at once, and the level
+// burns off at 0.015 %/h between drinks and until now. Never below 0.
+export function bac(drinks, profile, t) {
+  if (!profile.weightLb || !profile.sex) return null;
+  const perStd = (STD_DRINK_G / (profile.weightLb * LB_TO_G * WIDMARK_R[profile.sex])) * 100;
+  let level = 0;
+  let prev = null;
+  for (const d of [...drinks].sort((a, b) => a.t - b.t)) {
+    if (prev !== null) level = Math.max(0, level - (BURN_PER_HOUR * (d.t - prev)) / HOUR_MS);
+    level += perStd * d.size;
+    prev = d.t;
+  }
+  if (prev !== null) level = Math.max(0, level - (BURN_PER_HOUR * Math.max(0, t - prev)) / HOUR_MS);
+  return level;
+}
+
+// ------------------------------------------------------------------ the app
+export function mount(root, { storagePrefix = APP } = {}) {
+  const store = createStore(storagePrefix);
+  const byId = (id) => root.querySelector(`#${id}`);
+  const screens = [...root.querySelectorAll('[data-screen]')];
+  const el = {
+    total: byId('dc-total'), status: byId('dc-status'), grid: byId('dc-grid'), foot: byId('dc-foot'),
+    step: byId('dc-step'), stepArt: byId('dc-step-art'), badge: byId('dc-badge'), stepLabel: byId('dc-step-label'),
+    stepCount: byId('dc-step-count'), quick: byId('dc-quick-price'), priceInput: byId('dc-price-input'), stepMsg: byId('dc-step-msg'),
+    undo: byId('dc-undo'), paceLast: byId('dc-pace-last'), paceRate: byId('dc-pace-rate'), tab: byId('dc-tab'), bac: byId('dc-bac'),
+    caveat: byId('dc-caveat'), weightText: byId('dc-weight-text'), weightInput: byId('dc-weight-input'), settingsMsg: byId('dc-settings-msg'),
+    confirmSum: byId('dc-confirm-sum'), saveWarn: byId('dc-save-warn'), check: byId('dc-check'),
+    checkAmount: byId('dc-check-amount'), checkFor: byId('dc-check-for'), checkRow: byId('dc-check-row'),
+    checkYes: byId('dc-check-yes'), checkFix: byId('dc-check-fix'),
+  };
+  const SETTINGS_NOTE = el.settingsMsg.textContent;
+
+  let night = cleanNight(store.read('night'));
+  let prices = cleanPrices(store.read('prices'));
+  let profile = cleanProfile(store.read('profile'));
+  const failedKeys = new Set();  // storage keys whose last write failed
+  let step = null;          // { id, type } while the price step is open
+  let check = null;         // { cents, fix } while the over-$50 check is open
+  let cur = { screen: 'home' };
+  let bigArt = null;
+  let pourToken = 0;
+  let statusTimer = 0;
+
+  // Glass sprites on the Home grid.
+  const gridArt = {};
+  for (const type of TYPES) {
+    const s = createSprite(GLASSES[type]);
+    root.querySelector(`[data-art="${type}"]`).append(s.el);
+    gridArt[type] = s;
+  }
+
+  // ---------------------------------------------------------------- persistence
+  // A failed write leaves a lasting NOT SAVED sign on Home until a later
+  // write of that key succeeds (BUG-3). It has its own element, so transient
+  // notes like "NO PRICE" can never replace it.
+  function persist(key, value) {
+    const ok = store.write(key, value);
+    if (ok) failedKeys.delete(key); else failedKeys.add(key);
+    el.saveWarn.hidden = failedKeys.size === 0;
+    return ok;
+  }
+  const saveNight = () => persist('night', night);
+  const savePrices = () => persist('prices', prices);
+  const saveProfile = () => persist('profile', profile);
+
+  // ---------------------------------------------------------------- helpers
+  const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  const isShown = (node) => !!node && node.getClientRects().length > 0;
+  const stepDrink = () => (step ? night.drinks.find((d) => d.id === step.id) || null : null);
+  const lastDrink = () => night.drinks.reduce((m, d) => (!m || d.t >= m.t ? d : m), null);
+
+  function setStatus(text, ms = STATUS_MS) {
+    clearTimeout(statusTimer);
+    setText(el.status, text);
+    if (ms) statusTimer = setTimeout(() => setText(el.status, ''), ms);
+  }
+
+  function focusId(id) {
+    const node = id && byId(id);
+    if (isShown(node)) { node.focus(); return true; }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- history
+  // Our part of each history entry lives under the "dc" key.
+  function historyIndex() {
+    try { if (window.navigation && window.navigation.currentEntry) return window.navigation.currentEntry.index; } catch { /* fall through */ }
+    return cur.depth || 0;
+  }
+  function replaceEntry(dc) {
+    cur = dc;
+    history.replaceState({ ...(history.state || {}), dc }, '');
+  }
+  function pushEntry(dc) {
+    const depth = (cur.depth || 0) + 1;
+    cur = { ...dc, depth };
+    history.pushState({ dc: cur }, '');
+  }
+  // Leave pushed entries the way system Back would (never past the first).
+  function popEntries(n = 1) {
+    const k = Math.min(n, historyIndex());
+    if (k > 0) history.go(-k);
+  }
+  const transientDepth = () => (step ? 1 : 0) + (check ? 1 : 0);
+
+  function go(screen) {
+    const active = root.contains(document.activeElement) ? document.activeElement.id : '';
+    replaceEntry({ ...cur, focus: active || undefined });
+    pushEntry({ screen });
+    show(cur);
+  }
+
+  function show(st, { moveFocus = true } = {}) {
+    const screen = SCREENS.includes(st.screen) ? st.screen : 'home';
+    for (const s of screens) s.hidden = s.dataset.screen !== screen;
+    render(screen);
+    if (moveFocus && !focusId(st.focus)) {
+      if (screen === 'home' && step) focusPriceRow();
+      else focusId(DEFAULT_FOCUS[screen]);
+    }
+  }
+
+  function render(screen = cur.screen) {
+    if (screen === 'home') renderHome();
+    else if (screen === 'stats') renderStats();
+    else if (screen === 'settings') renderSettings();
+    else if (screen === 'confirm') renderConfirm();
+  }
+
+  window.addEventListener('popstate', (e) => {
+    const st = (e.state && e.state.dc) || { screen: 'home' };
+    // Back during the price check: nothing added or remembered, back to the step.
+    if (check && !st.check) check = null;
+    // Back during the price step skips the price and keeps the size chosen.
+    if (step && !st.step) closeStepUI('NO PRICE');
+    cur = st;
+    show(st);
+  });
+
+  // ---------------------------------------------------------------- night end
+  function endNight() {
+    night = { v: 1, drinks: [] };
+    saveNight();
+    for (const t of TYPES) gridArt[t].stop();
+    if (step) { const n = transientDepth(); closeStepUI(); popEntries(n); }
+    render();
+  }
+
+  function checkNightEnd() {
+    const last = lastDrink();
+    if (last && now() - last.t >= NIGHT_GAP_MS) { endNight(); return true; }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- Home
+  function renderHome() {
+    const { byType, total } = totals(night.drinks);
+    setText(el.total, String(total));
+    for (const t of TYPES) {
+      setText(root.querySelector(`[data-count="${t}"]`), String(byType[t]));
+      const art = gridArt[t];
+      if (!art.el.dataset.animating) (byType[t] > 0 ? art.full() : art.empty());
+    }
+    const last = lastDrink();
+    if (last) {
+      setText(el.undo, `UNDO ${last.size}× ${LABEL[last.type]}`);
+      el.undo.removeAttribute('aria-disabled');
+    } else {
+      setText(el.undo, 'NOTHING TO UNDO');
+      el.undo.setAttribute('aria-disabled', 'true');
+    }
+    homeMode();
+    if (step) renderStep();
+    if (check) renderCheck();
+  }
+
+  // Home shows the grid, or the price step in its place, or the check in the
+  // step's place. Whatever is not showing is display:none, never covered.
+  function homeMode() {
+    el.grid.hidden = !!step;
+    el.foot.hidden = !!step;
+    el.step.hidden = !step || !!check;
+    el.check.hidden = !check;
+  }
+
+  function logDrink(type) {
+    if (step) return;
+    checkNightEnd();
+    const t = now();
+    const d = { id: `d${t.toString(36)}${Math.random().toString(36).slice(2, 6)}`, type, size: 1, price: null, t };
+    night.drinks.push(d);
+    saveNight();
+    openStep(d);   // count and TONIGHT update at once, before any price
+  }
+
+  function undo() {
+    if (step) return;
+    checkNightEnd();
+    const d = lastDrink();
+    if (!d) { replayClass(el.undo, 'px-blink'); return; }
+    night.drinks = night.drinks.filter((x) => x !== d);
+    saveNight();
+    const art = gridArt[d.type];
+    if (totals(night.drinks).byType[d.type] === 0) art.drain(600).then(() => renderHome());
+    else replayClass(art.el, 'px-blink');
+    renderHome();
+    setStatus(`REMOVED ${d.size}× ${LABEL[d.type]}`);
+  }
+
+  // ---------------------------------------------------------------- price step
+  function openStep(d) {
+    step = { id: d.id, type: d.type };
+    // Back during the step must skip it, so the step is a history entry.
+    replaceEntry({ ...cur, focus: `dc-log-${d.type}` });
+    pushEntry({ screen: 'home', step: d.id });
+    bigArt = createSprite(GLASSES[d.type], { large: true });
+    el.stepArt.replaceChildren(bigArt.el);
+    el.badge.hidden = true;
+    setText(el.stepMsg, '');
+    setStatus('', 0);   // the last drink's note must not sit over this one's step (BUG-2)
+    show(cur, { moveFocus: false });
+    focusPriceRow();
+    pourSequence(d.size, true);
+  }
+
+  function renderStep() {
+    const d = stepDrink();
+    if (!d) return;
+    setText(el.stepLabel, LABEL[d.type]);
+    setText(el.stepCount, String(totals(night.drinks).byType[d.type]));
+    for (const n of SIZES) byId(`dc-size-${n}`).setAttribute('aria-pressed', String(d.size === n));
+    const last = prices[`${d.type}:${d.size}`];
+    el.quick.hidden = last === undefined;
+    if (last !== undefined) setText(el.quick, money(last));
+    el.priceInput.setAttribute('aria-label', `PRICE FOR ${d.size}× ${LABEL[d.type]}`);
+  }
+
+  function focusPriceRow() {
+    if (!focusId('dc-quick-price')) focusId('dc-price-input');
+  }
+
+  async function pourSequence(size, first) {
+    const art = bigArt;
+    const my = ++pourToken;
+    art.stop();
+    el.badge.hidden = true;
+    if (first && !(await art.pour(POUR_MS))) return;
+    for (let i = 1; i < size; i++) {
+      if (my !== pourToken || !(await art.pour(EXTRA_POUR_MS))) return;
+    }
+    if (my !== pourToken) return;
+    art.full();
+    if (size > 1) {
+      el.badge.textContent = `${size}×`;
+      el.badge.hidden = false;
+      replayClass(el.badge, 'px-stamp');
+    }
+  }
+
+  function chooseSize(n) {
+    const d = stepDrink();
+    if (!d) return;
+    const changed = d.size !== n;
+    d.size = n;
+    saveNight();
+    renderHome();
+    if (changed) pourSequence(n, false);
+    focusPriceRow();
+  }
+
+  function payQuick() {
+    const d = stepDrink();
+    const last = d && prices[`${d.type}:${d.size}`];
+    if (!d || last === undefined) return;
+    d.price = last;
+    saveNight();
+    finishStep(`+${money(last)} ON TAB`);
+  }
+
+  function commitPrice() {
+    const text = el.priceInput.value;
+    el.priceInput.value = '';
+    if (!text.trim()) return;
+    const d = stepDrink();
+    if (!d || check) return;
+    const typed = readPrice(text);
+    if (typed === null) { setText(el.stepMsg, 'TYPE A PRICE, LIKE 7.50'); return; }
+    if (typed.cents > CHECK_OVER_CENTS) { openCheck(typed); return; }
+    addTypedPrice(typed.cents);
+  }
+
+  // A typed price goes on the tab and becomes the remembered price for that
+  // drink type and size. Remembered prices are never re-checked.
+  function addTypedPrice(cents) {
+    const d = stepDrink();
+    if (!d) return;
+    d.price = cents;
+    prices[`${d.type}:${d.size}`] = cents;
+    saveNight();
+    savePrices();
+    finishStep(`+${money(cents)} ON TAB`);
+  }
+
+  // ---------------------------------------------------------------- price check (AC-13)
+  function openCheck(typed) {
+    check = { cents: typed.cents, fix: priceFix(typed) };
+    // Back from the check returns to the price step, so it is a history entry.
+    replaceEntry({ ...cur, focus: 'dc-price-input' });
+    pushEntry({ screen: 'home', step: step.id, check: true });
+    setText(el.stepMsg, '');
+    setStatus('', 0);
+    show(cur, { moveFocus: false });
+    focusId(check.fix !== null ? 'dc-check-fix' : 'dc-check-yes');
+  }
+
+  function renderCheck() {
+    const d = stepDrink();
+    if (!d) return;
+    setText(el.checkAmount, `${money(check.cents)}?`);
+    setText(el.checkFor, `FOR ${d.size}× ${LABEL[d.type]}`);
+    el.checkFix.hidden = check.fix === null;
+    if (check.fix !== null) setText(el.checkFix, `DID YOU MEAN ${money(check.fix)}?`);
+    el.checkRow.toggleAttribute('data-single', check.fix === null);
+  }
+
+  function acceptCheck(useFix) {
+    if (!check) return;
+    const cents = useFix && check.fix !== null ? check.fix : check.cents;
+    addTypedPrice(cents);
+  }
+
+  function closeStepUI(note) {
+    const d = stepDrink();
+    step = null;
+    check = null;
+    pourToken++;
+    if (bigArt) bigArt.stop();
+    renderHome();
+    if (d) focusId(`dc-log-${d.type}`);
+    if (note) setStatus(note);
+  }
+
+  // Closed by one of its own controls: close it, then drop its history
+  // entries (the step, and the check if it was open).
+  function finishStep(note) {
+    if (!step) return;
+    const n = transientDepth();
+    closeStepUI(note);
+    popEntries(n);
+  }
+
+  // ---------------------------------------------------------------- Stats
+  function renderStats() {
+    const t = now();
+    const p = pace(night.drinks, t);
+    setText(el.paceLast, p ? agoText(p.sinceLastMs) : 'NO DRINKS YET');
+    el.paceRate.hidden = !p;
+    if (p) setText(el.paceRate, p.perHour === null ? '—' : `${p.perHour.toFixed(1)} / HR`);
+    setText(el.tab, money(totals(night.drinks).tab));
+    const b = bac(night.drinks, profile, t);
+    setText(el.bac, b !== null ? `~${b.toFixed(2)}%` : profile.weightLb ? 'SET SEX' : 'SET WEIGHT');
+    setText(el.caveat, CAVEAT);
+  }
+
+  function renderConfirm() {
+    const { total, tab } = totals(night.drinks);
+    setText(el.confirmSum, `${total} ${total === 1 ? 'DRINK' : 'DRINKS'} · ${money(tab)}`);
+  }
+
+  // Close the confirm (KEEP GOING, or after END NIGHT): back to Stats.
+  function leaveConfirm() {
+    if (historyIndex() > 0) popEntries(1);
+    else { replaceEntry({ screen: 'stats' }); show(cur); }
+  }
+
+  // ---------------------------------------------------------------- Settings
+  function renderSettings() {
+    setText(el.weightText, profile.weightLb ? `${profile.weightLb} LB` : 'NOT SET');
+    for (const s of ['m', 'f']) byId(`dc-sex-${s}`).setAttribute('aria-pressed', String(profile.sex === s));
+  }
+
+  function commitWeight() {
+    const text = el.weightInput.value;
+    el.weightInput.value = '';
+    if (!text.trim()) return;
+    const w = parseWeight(text);
+    if (w === null) { setText(el.settingsMsg, 'TYPE YOUR WEIGHT IN POUNDS, LIKE 170'); return; }
+    profile.weightLb = w;
+    setText(el.settingsMsg, saveProfile() ? SETTINGS_NOTE : 'COULD NOT SAVE ON THESE GLASSES');
+    renderSettings();
+  }
+
+  function chooseSex(s) {
+    profile.sex = s;
+    setText(el.settingsMsg, saveProfile() ? SETTINGS_NOTE : 'COULD NOT SAVE ON THESE GLASSES');
+    renderSettings();
+  }
+
+  // ---------------------------------------------------------------- input wiring
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || !root.contains(b)) return;
+    if (b.dataset.type) return logDrink(b.dataset.type);
+    if (b.dataset.size) return chooseSize(Number(b.dataset.size));
+    if (b.dataset.sex) return chooseSex(b.dataset.sex);
+    switch (b.id) {
+      case 'dc-undo': return undo();
+      case 'dc-open-stats': return go('stats');
+      case 'dc-quick-price': return payQuick();
+      case 'dc-skip': return finishStep('NO PRICE');
+      case 'dc-check-yes': return acceptCheck(false);
+      case 'dc-check-fix': return acceptCheck(true);
+      case 'dc-open-settings': return go('settings');
+      case 'dc-end-night': return go('confirm');
+      case 'dc-keep-going': return leaveConfirm();
+      case 'dc-confirm-end': endNight(); return leaveConfirm();
+      default: return undefined;
+    }
+  });
+
+  // The system composer commits whole text through input and change (there
+  // are no per-character keys). Act on change; if a runtime only sends input,
+  // act on it after a short pause.
+  for (const [input, commit] of [[el.priceInput, commitPrice], [el.weightInput, commitWeight]]) {
+    let timer = 0;
+    input.addEventListener('change', () => { clearTimeout(timer); commit(); });
+    input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(commit, 800); });
+  }
+
+  // ---------------------------------------------------------------- time
+  function refresh() {
+    if (document.hidden) return;
+    if (!checkNightEnd() && cur.screen === 'stats') renderStats();
+  }
+  setInterval(refresh, 1000);
+  document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('pageshow', refresh);
+
+  // ---------------------------------------------------------------- boot
+  checkNightEnd();
+  const st0 = history.state && history.state.dc;
+  if (st0 && SCREENS.includes(st0.screen) && !st0.step) {
+    cur = st0;                        // reloaded on Stats, Settings or the confirm
+    show(cur);
+  } else {
+    if (!st0) replaceEntry({ screen: 'home' });
+    else cur = { screen: 'home', depth: st0.depth };
+    show(cur);
+    // Reloaded during a price step or check: the drink stays logged, unpriced;
+    // drop the stale entries.
+    if (st0 && st0.step) popEntries(st0.check ? 2 : 1);
+  }
+
+  return { root };
+}
+
+// ------------------------------------------------------------------ standalone
+const appRoot = document.querySelector(`[data-app="${APP}"]`);
+if (appRoot && !appRoot.dataset.mounted) {
+  appRoot.dataset.mounted = 'true';
+  mount(appRoot);
+  // Offline app shell, so the app still opens at a bar with no signal (after
+  // one online load). Failure here never blocks the app.
+  try {
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  } catch { /* unavailable */ }
+}
