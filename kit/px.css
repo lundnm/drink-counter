@@ -151,6 +151,20 @@
   background: var(--px-fill-focus);
 }
 
+/* A bounded, non-interactive surface with the same notched 8-bit border,
+   dimmer than a button so it never reads as something to select. */
+.px-panel {
+  --c: var(--px-gray);
+  position: relative;
+  margin: var(--px-bw);
+  background: rgba(255, 241, 232, 0.04);
+  box-shadow:
+    0 calc(-1 * var(--px-bw)) 0 0 var(--c),
+    0 var(--px-bw) 0 0 var(--c),
+    calc(-1 * var(--px-bw)) 0 0 0 var(--c),
+    var(--px-bw) 0 0 0 var(--c);
+}
+
 /* ---- Composer field styled as a pixel button.
    Markup: <label class="px-btn px-field"><span>TEXT</span><input type="text"></label>
    The input sits on top of the face (nothing covers the control) with a

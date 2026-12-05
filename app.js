@@ -19,8 +19,10 @@ const APP = 'drink-counter';
 const TYPES = ['beer', 'shot', 'cocktail', 'wine'];
 const LABEL = { beer: 'BEER', shot: 'SHOT', cocktail: 'COCKTAIL', wine: 'WINE' };
 const SIZES = [1, 2, 3];
-const SCREENS = ['home', 'stats', 'settings', 'confirm'];
-const DEFAULT_FOCUS = { home: 'dc-log-beer', stats: 'dc-open-settings', settings: 'dc-weight-input', confirm: 'dc-keep-going' };
+const SCREENS = ['home', 'stats', 'settings', 'confirm', 'nights'];
+// Stats opens on LAST 3 NIGHTS (one select away, AC-16); SETTINGS and END NIGHT
+// are one swipe left or right. Last 3 nights is a glance screen with no controls.
+const DEFAULT_FOCUS = { home: 'dc-log-beer', stats: 'dc-open-nights', settings: 'dc-weight-input', confirm: 'dc-keep-going', nights: null };
 
 const HOUR_MS = 60 * 60 * 1000;
 const NIGHT_GAP_MS = 3 * HOUR_MS;   // a night ends 3 h after the last drink logged
@@ -124,6 +126,44 @@ export function withNight(nights, record, keep = ARCHIVE_KEEP) {
   const list = nights.filter((n) => n && typeof n.id === 'string' && Number.isFinite(n.start));
   if (list.some((n) => n.id === record.id)) return null;   // already archived
   return [...list, record].sort((a, b) => a.start - b.start).slice(-keep);
+}
+
+// The saved nights as stored (oldest first), read without writing anything.
+// Accepts the hotfix format as-is ({v:1, nights:[…]}); unreadable content or
+// invalid records are skipped for display (the archive itself is untouched).
+export function parseNights(raw) {
+  if (typeof raw !== 'string') return [];
+  let a = null;
+  try { a = JSON.parse(raw); } catch { return []; }
+  if (!a || a.v !== 1 || !Array.isArray(a.nights)) return [];
+  return a.nights.filter((n) => n && Number.isFinite(n.start) && (Array.isArray(n.log) || (n.counts && typeof n.counts === 'object')));
+}
+
+const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+// What a night card shows (AC-16): start date (day of the first drink, Q17),
+// length from the first drink to the last, tab, standard drinks per type
+// (double 2, triple 3) and the total.
+export function nightView(n) {
+  const log = Array.isArray(n.log) ? n.log.filter((d) => d && TYPES.includes(d.type) && SIZES.includes(d.size) && Number.isFinite(d.t)) : [];
+  const byType = { beer: 0, shot: 0, cocktail: 0, wine: 0 };
+  const okCounts = n.counts && TYPES.every((t) => Array.isArray(n.counts[t]) && n.counts[t].length === 3 && n.counts[t].every((c) => Number.isInteger(c) && c >= 0));
+  if (okCounts) for (const t of TYPES) byType[t] = n.counts[t][0] + 2 * n.counts[t][1] + 3 * n.counts[t][2];
+  else for (const d of log) byType[d.type] += d.size;
+  const total = Number.isInteger(n.total) && n.total >= 0 ? n.total : TYPES.reduce((sum, t) => sum + byType[t], 0);
+  const tab = isCents(n.tab) ? n.tab : log.reduce((sum, d) => sum + (isCents(d.price) ? d.price : 0), 0);
+  const first = log.length ? Math.min(n.start, ...log.map((d) => d.t)) : n.start;
+  const last = log.length ? Math.max(...log.map((d) => d.t)) : n.start;
+  const min = Math.max(0, Math.round((last - first) / 60000));
+  const day = new Date(n.start);
+  return {
+    date: `${DAYS[day.getDay()]} ${MONTHS[day.getMonth()]} ${day.getDate()}`,
+    length: `${Math.floor(min / 60)}H ${min % 60}M`,
+    tab,
+    byType,
+    total,
+  };
 }
 
 // ------------------------------------------------------------------ parsing and formatting
@@ -238,6 +278,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     confirmSum: byId('dc-confirm-sum'), saveWarn: byId('dc-save-warn'), check: byId('dc-check'),
     checkAmount: byId('dc-check-amount'), checkFor: byId('dc-check-for'), checkRow: byId('dc-check-row'),
     checkYes: byId('dc-check-yes'), checkFix: byId('dc-check-fix'), confirmNote: byId('dc-confirm-note'),
+    nightsList: byId('dc-nights-list'), nightsEmpty: byId('dc-nights-empty'),
   };
   const CONFIRM_NOTE = el.confirmNote.textContent;
   const SETTINGS_NOTE = el.settingsMsg.textContent;
@@ -329,7 +370,8 @@ export function mount(root, { storagePrefix = APP } = {}) {
     render(screen);
     if (moveFocus && !focusId(st.focus)) {
       if (screen === 'home' && step) focusPriceRow();
-      else focusId(DEFAULT_FOCUS[screen]);
+      else if (DEFAULT_FOCUS[screen]) focusId(DEFAULT_FOCUS[screen]);
+      else if (root.contains(document.activeElement)) document.activeElement.blur();
     }
   }
 
@@ -338,6 +380,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     else if (screen === 'stats') renderStats();
     else if (screen === 'settings') renderSettings();
     else if (screen === 'confirm') renderConfirm();
+    else if (screen === 'nights') renderNights();
   }
 
   window.addEventListener('popstate', (e) => {
@@ -621,8 +664,8 @@ export function mount(root, { storagePrefix = APP } = {}) {
   }
 
   function renderConfirm() {
-    setText(el.confirmNote, CONFIRM_NOTE);
     const { total, tab } = totals(night.drinks);
+    setText(el.confirmNote, night.drinks.length ? CONFIRM_NOTE : 'No drinks tonight, so nothing is saved.');
     setText(el.confirmSum, `${total} ${total === 1 ? 'DRINK' : 'DRINKS'} · ${money(tab)}`);
   }
 
@@ -630,6 +673,45 @@ export function mount(root, { storagePrefix = APP } = {}) {
   function leaveConfirm() {
     if (historyIndex() > 0) popEntries(1);
     else { replaceEntry({ screen: 'stats' }); show(cur); }
+  }
+
+  // ---------------------------------------------------------------- Last 3 nights
+  function renderNights() {
+    const nights = parseNights(store.readRaw(ARCHIVE_KEY)).sort((a, b) => b.start - a.start).slice(0, ARCHIVE_KEEP);
+    el.nightsEmpty.hidden = nights.length > 0;
+    el.nightsList.hidden = nights.length === 0;
+    el.nightsList.replaceChildren(...nights.map(nightCard));
+  }
+
+  function nightCard(n) {
+    const v = nightView(n);
+    const card = document.createElement('article');
+    card.className = 'px-panel dc-night';
+    card.dataset.start = String(n.start);
+    const top = document.createElement('p');
+    top.className = 'dc-night__top';
+    top.append(span('dc-night__date', v.date), span('dc-night__len', v.length), span('dc-night__tab', money(v.tab)));
+    const row = document.createElement('div');
+    row.className = 'dc-night__row';
+    for (const t of TYPES) {
+      const item = span('dc-night__glass');
+      item.dataset.type = t;
+      item.setAttribute('aria-label', `${LABEL[t]} ${v.byType[t]}`);
+      const art = createSprite(GLASSES[t]);
+      if (v.byType[t] > 0) art.full();
+      item.append(art.el, span('dc-night__n', String(v.byType[t])));
+      row.append(item);
+    }
+    row.append(span('dc-night__total', `${v.total} ${v.total === 1 ? 'DRINK' : 'DRINKS'}`));
+    card.append(top, row);
+    return card;
+  }
+
+  function span(cls, text) {
+    const node = document.createElement('span');
+    node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
   }
 
   // ---------------------------------------------------------------- Settings
@@ -670,6 +752,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
       case 'dc-check-yes': return acceptCheck(false);
       case 'dc-check-fix': return acceptCheck(true);
       case 'dc-open-settings': return go('settings');
+      case 'dc-open-nights': return go('nights');
       case 'dc-end-night': return go('confirm');
       case 'dc-keep-going': return leaveConfirm();
       case 'dc-confirm-end':

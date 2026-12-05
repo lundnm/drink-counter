@@ -181,3 +181,37 @@ body {
 .dc-check__row .dc-check__fix { flex-grow: 2; }
 .dc-check__row[data-single] { justify-content: center; }
 .dc-check__row[data-single] .dc-check__yes { flex: 0 1 50%; }
+
+/* ---- Stats footer: SETTINGS · LAST 3 NIGHTS · END NIGHT */
+.dc-stats-foot .px-btn { padding-inline: 0.3em; line-height: 1.1; }
+.dc-stats-foot .dc-open-nights { flex-grow: 1.45; }
+
+/* ---- Last 3 nights: up to three cards, newest first, no scrolling */
+.dc-nights { --dc-u-s: 4px; }
+@supports (width: round(down, 1px, 1px)) {
+  .dc-nights { --dc-u-s: max(3px, round(down, 0.7vmin, 1px)); }
+}
+.dc-nights-list { display: grid; align-content: start; gap: var(--dc-gap); min-block-size: 0; }
+.dc-night {
+  display: grid;
+  gap: calc(var(--dc-gap) * 0.5);
+  padding: calc(var(--dc-gap) * 0.6) calc(var(--dc-gap) * 0.75);
+}
+.dc-night__top {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dc-gap);
+  font-size: var(--px-fs-s);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.dc-night__date { color: var(--px-white); }
+.dc-night__len { color: var(--px-gray); }
+.dc-night__tab { margin-inline-start: auto; color: var(--px-yellow); }
+.dc-night__row { display: flex; align-items: flex-end; gap: calc(var(--dc-gap) * 0.6); min-inline-size: 0; }
+.dc-night__glass { display: inline-flex; align-items: flex-end; gap: 2px; }
+.dc-night__glass .px-sprite { --sprite-u: var(--dc-u-s); }
+.dc-night__n { font-size: var(--px-fs-s); line-height: 1; color: var(--px-yellow); }
+.dc-night__total { margin-inline-start: auto; font-size: var(--px-fs-s); line-height: 1; color: var(--px-white); white-space: nowrap; }
+.dc-nights-empty { display: grid; align-content: center; justify-items: center; gap: var(--dc-gap); text-align: center; }
+.dc-nights-empty__head { font-size: var(--px-fs-m); color: var(--px-white); }

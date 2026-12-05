@@ -9,8 +9,8 @@
   <title>Drink Counter</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="preload" href="kit/px-font-bold.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="kit/px.css">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="kit/px.css?v=4">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <main id="app" class="dc px-font" data-app="drink-counter">
@@ -113,10 +113,26 @@
           </div>
         </dl>
       </div>
-      <footer class="dc-row dc-foot">
+      <footer class="dc-row dc-foot dc-stats-foot">
         <button type="button" class="px-btn" id="dc-open-settings">SETTINGS</button>
+        <button type="button" class="px-btn dc-open-nights" id="dc-open-nights">LAST 3 NIGHTS</button>
         <button type="button" class="px-btn" id="dc-end-night">END NIGHT</button>
       </footer>
+    </section>
+
+    <!-- LAST 3 NIGHTS: the saved nights, newest first. A glance screen with no
+         controls; Back returns to Stats. Cards are built by app.js. -->
+    <section class="dc-screen dc-nights" data-screen="nights" aria-labelledby="dc-nights-title" hidden>
+      <header class="dc-head">
+        <h1 id="dc-nights-title" class="dc-title">LAST 3 NIGHTS</h1>
+      </header>
+      <div class="dc-main">
+        <div id="dc-nights-list" class="dc-nights-list"></div>
+        <div id="dc-nights-empty" class="dc-nights-empty" hidden>
+          <p class="dc-nights-empty__head">NO PAST NIGHTS YET</p>
+          <p class="dc-note">Nights are saved here when they end.</p>
+        </div>
+      </div>
     </section>
 
     <!-- SETTINGS: weight and sex, used only by the BAC guess. -->
@@ -140,7 +156,7 @@
     <section class="dc-screen dc-confirm" data-screen="confirm" aria-labelledby="dc-confirm-title" hidden>
       <div class="dc-main dc-confirm__body">
         <h1 id="dc-confirm-title" class="dc-confirm__q">END NIGHT? <span id="dc-confirm-sum" class="dc-confirm__sum">0 DRINKS · $0.00</span></h1>
-        <p id="dc-confirm-note" class="dc-note">Counts, tab, pace and BAC go to 0.</p>
+        <p id="dc-confirm-note" class="dc-note">The night is saved to LAST 3 NIGHTS, then counts, tab, pace and BAC go to 0.</p>
       </div>
       <footer class="dc-row dc-foot">
         <button type="button" class="px-btn" id="dc-keep-going">KEEP GOING</button>
@@ -150,6 +166,6 @@
   </main>
   <!-- ?v= forces a network fetch of new app code on the first launch after a
        deploy, even while the previous build is in the HTTP or offline cache. -->
-  <script type="module" src="app.js?v=3"></script>
+  <script type="module" src="app.js?v=4"></script>
 </body>
 </html>

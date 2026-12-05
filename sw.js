@@ -4,9 +4,9 @@
 // signal doesn't stall the launch. Only this app's files and caches.
 
 const PREFIX = 'drink-counter-';
-// v2: night archive hotfix. Activation deletes v1's cache, so no older app.js
-// (which cleared nights without archiving them) can be served offline again.
-const CACHE = `${PREFIX}v2`;
+// v3: LAST 3 NIGHTS (brief r6). Each version's activation deletes the older
+// drink-counter- caches, so no older app.js can be served offline again.
+const CACHE = `${PREFIX}v3`;
 const SHELL = [
   './',
   './style.css',
