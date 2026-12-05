@@ -4,7 +4,9 @@
 // signal doesn't stall the launch. Only this app's files and caches.
 
 const PREFIX = 'drink-counter-';
-const CACHE = `${PREFIX}v1`;
+// v2: night archive hotfix. Activation deletes v1's cache, so no older app.js
+// (which cleared nights without archiving them) can be served offline again.
+const CACHE = `${PREFIX}v2`;
 const SHELL = [
   './',
   './style.css',
@@ -49,7 +51,9 @@ async function networkFirst(event) {
   const preload = isPage && event.preloadResponse ? event.preloadResponse : null;
   if (preload) event.waitUntil(preload.then(() => {}, () => {}));
   try {
-    const res = await withTimeout((async () => (preload && (await preload)) || fetch(req))(), TIMEOUT_MS);
+    // no-cache: revalidate with the server (cheap 304s) instead of trusting
+    // the HTTP cache, so a fresh deploy's code is what runs whenever online.
+    const res = await withTimeout((async () => (preload && (await preload)) || fetch(req, isPage ? undefined : { cache: 'no-cache' }))(), TIMEOUT_MS);
     if (res && res.ok) {
       const copy = res.clone();
       event.waitUntil(caches.open(CACHE).then((c) => c.put(isPage ? scoped('./') : req, copy)).catch(() => {}));

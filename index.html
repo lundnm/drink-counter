@@ -140,7 +140,7 @@
     <section class="dc-screen dc-confirm" data-screen="confirm" aria-labelledby="dc-confirm-title" hidden>
       <div class="dc-main dc-confirm__body">
         <h1 id="dc-confirm-title" class="dc-confirm__q">END NIGHT? <span id="dc-confirm-sum" class="dc-confirm__sum">0 DRINKS · $0.00</span></h1>
-        <p class="dc-note">Counts, tab, pace and BAC go to 0.</p>
+        <p id="dc-confirm-note" class="dc-note">Counts, tab, pace and BAC go to 0.</p>
       </div>
       <footer class="dc-row dc-foot">
         <button type="button" class="px-btn" id="dc-keep-going">KEEP GOING</button>
@@ -148,6 +148,8 @@
       </footer>
     </section>
   </main>
-  <script type="module" src="app.js"></script>
+  <!-- ?v= forces a network fetch of new app code on the first launch after a
+       deploy, even while the previous build is in the HTTP or offline cache. -->
+  <script type="module" src="app.js?v=3"></script>
 </body>
 </html>

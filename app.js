@@ -26,6 +26,9 @@ const HOUR_MS = 60 * 60 * 1000;
 const NIGHT_GAP_MS = 3 * HOUR_MS;   // a night ends 3 h after the last drink logged
 const PACE_WAIT_MS = 15 * 60 * 1000; // drinks per hour reads "—" until 15 min after the first drink
 const CHECK_OVER_CENTS = 5000;      // typed prices over $50.00 are double-checked (AC-13)
+const ARCHIVE_KEY = 'nights';       // drink-counter:nights: the most recent ended nights (see BUILD_NOTES)
+const ARCHIVE_KEEP = 3;             // owner: keep the 3 most recent nights, delete the rest
+const ARCHIVE_RETRY_MS = 15000;     // after a failed archive write, the 1 s tick retries this often
 const POUR_MS = 1000;               // first pour of a log
 const EXTRA_POUR_MS = 650;          // each extra pour for DOUBLE / TRIPLE
 const STATUS_MS = 4000;
@@ -56,6 +59,13 @@ function createStore(prefix) {
     write(k, value) {
       try { localStorage.setItem(full(k), JSON.stringify(value)); return true; } catch { return false; }
     },
+    // Raw string access that never deletes anything. undefined = storage unavailable.
+    readRaw(k) {
+      try { return localStorage.getItem(full(k)); } catch { return undefined; }
+    },
+    writeRaw(k, text) {
+      try { localStorage.setItem(full(k), text); return true; } catch { return false; }
+    },
   };
 }
 
@@ -84,6 +94,36 @@ function cleanProfile(raw) {
     weightLb: Number.isFinite(w) && w >= 50 && w <= 800 ? Math.round(w) : null,
     sex: raw && (raw.sex === 'm' || raw.sex === 'f') ? raw.sex : null,
   };
+}
+
+// ------------------------------------------------------------------ night archive
+// One compact record per ended night: what a "last 3 nights" view needs.
+// Drinks keep the night schema minus the id; prices are cents or null.
+export function nightRecord(drinks, reason, end) {
+  const sorted = [...drinks].sort((a, b) => a.t - b.t);
+  const counts = { beer: [0, 0, 0], shot: [0, 0, 0], cocktail: [0, 0, 0], wine: [0, 0, 0] };
+  for (const d of sorted) counts[d.type][d.size - 1]++;
+  const { total, tab } = totals(sorted);
+  const first = sorted[0];
+  return {
+    v: 1,
+    id: `${first.t}-${first.id}`,   // the same night always gets the same id
+    start: first.t,                 // first drink, epoch ms
+    end,                            // manual: when confirmed; 3h: last drink + 3 h
+    reason,                         // "manual" | "3h"
+    total,                          // standard drinks (double = 2, triple = 3)
+    tab,                            // cents
+    counts,                         // per type: [singles, doubles, triples]
+    log: sorted.map((d) => ({ t: d.t, type: d.type, size: d.size, price: d.price })),
+  };
+}
+
+// Adds a night and keeps only the most recent ARCHIVE_KEEP, by start time,
+// so the oldest goes first. A night already present (same id) is not re-added.
+export function withNight(nights, record, keep = ARCHIVE_KEEP) {
+  const list = nights.filter((n) => n && typeof n.id === 'string' && Number.isFinite(n.start));
+  if (list.some((n) => n.id === record.id)) return null;   // already archived
+  return [...list, record].sort((a, b) => a.start - b.start).slice(-keep);
 }
 
 // ------------------------------------------------------------------ parsing and formatting
@@ -197,8 +237,9 @@ export function mount(root, { storagePrefix = APP } = {}) {
     caveat: byId('dc-caveat'), weightText: byId('dc-weight-text'), weightInput: byId('dc-weight-input'), settingsMsg: byId('dc-settings-msg'),
     confirmSum: byId('dc-confirm-sum'), saveWarn: byId('dc-save-warn'), check: byId('dc-check'),
     checkAmount: byId('dc-check-amount'), checkFor: byId('dc-check-for'), checkRow: byId('dc-check-row'),
-    checkYes: byId('dc-check-yes'), checkFix: byId('dc-check-fix'),
+    checkYes: byId('dc-check-yes'), checkFix: byId('dc-check-fix'), confirmNote: byId('dc-confirm-note'),
   };
+  const CONFIRM_NOTE = el.confirmNote.textContent;
   const SETTINGS_NOTE = el.settingsMsg.textContent;
 
   let night = cleanNight(store.read('night'));
@@ -211,6 +252,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   let bigArt = null;
   let pourToken = 0;
   let statusTimer = 0;
+  let archiveFailAt = 0;    // when the last archive attempt failed (0 = none pending)
 
   // Glass sprites on the Home grid.
   const gridArt = {};
@@ -308,19 +350,64 @@ export function mount(root, { storagePrefix = APP } = {}) {
     show(st);
   });
 
+  // ---------------------------------------------------------------- night archive
+  // Reads the archive without ever deleting it. Corrupt or unknown content is
+  // copied to one side key first (drink-counter:nights-corrupt, a single slot
+  // so it can't grow), then a fresh archive starts; if that copy can't be
+  // written, archiving fails and the night stays where it is.
+  function readArchive() {
+    const raw = store.readRaw(ARCHIVE_KEY);
+    if (raw === undefined) return null;
+    if (raw === null) return [];
+    try {
+      const a = JSON.parse(raw);
+      if (a && a.v === 1 && Array.isArray(a.nights)) return a.nights;
+    } catch { /* fall through to backup */ }
+    const backup = `${ARCHIVE_KEY}-corrupt`;
+    if (store.readRaw(backup) === raw) return [];
+    return store.writeRaw(backup, raw) ? [] : null;
+  }
+
+  // Archives the night, keeping the 3 most recent. True when it is safely
+  // archived (now, or earlier: the same id is never added twice).
+  function archiveNight(record) {
+    const nights = readArchive();
+    if (nights === null) { persistFailed(ARCHIVE_KEY); return false; }
+    const next = withNight(nights, record);
+    if (next === null) { failedKeys.delete(ARCHIVE_KEY); el.saveWarn.hidden = failedKeys.size === 0; return true; }
+    return persist(ARCHIVE_KEY, { v: 1, nights: next });
+  }
+
+  function persistFailed(key) {
+    failedKeys.add(key);
+    el.saveWarn.hidden = false;
+  }
+
   // ---------------------------------------------------------------- night end
-  function endNight() {
+  // The night is archived BEFORE it is cleared. If archiving fails, nothing is
+  // cleared: the night stays (NOT SAVED shows) and the next check retries.
+  function endNight(reason, end = now()) {
+    if (night.drinks.length && !archiveNight(nightRecord(night.drinks, reason, end))) {
+      archiveFailAt = now();
+      render();
+      return false;
+    }
+    archiveFailAt = 0;
     night = { v: 1, drinks: [] };
     saveNight();
     for (const t of TYPES) gridArt[t].stop();
     if (step) { const n = transientDepth(); closeStepUI(); popEntries(n); }
     render();
+    return true;
   }
 
-  function checkNightEnd() {
+  // retry: false lets the 1 s tick back off after a failed archive write;
+  // launch and user actions always try.
+  function checkNightEnd({ retry = true } = {}) {
     const last = lastDrink();
-    if (last && now() - last.t >= NIGHT_GAP_MS) { endNight(); return true; }
-    return false;
+    if (!last || now() - last.t < NIGHT_GAP_MS) return false;
+    if (!retry && archiveFailAt && now() - archiveFailAt < ARCHIVE_RETRY_MS) return false;
+    return endNight('3h', last.t + NIGHT_GAP_MS);
   }
 
   // ---------------------------------------------------------------- Home
@@ -534,6 +621,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   }
 
   function renderConfirm() {
+    setText(el.confirmNote, CONFIRM_NOTE);
     const { total, tab } = totals(night.drinks);
     setText(el.confirmSum, `${total} ${total === 1 ? 'DRINK' : 'DRINKS'} · ${money(tab)}`);
   }
@@ -584,7 +672,10 @@ export function mount(root, { storagePrefix = APP } = {}) {
       case 'dc-open-settings': return go('settings');
       case 'dc-end-night': return go('confirm');
       case 'dc-keep-going': return leaveConfirm();
-      case 'dc-confirm-end': endNight(); return leaveConfirm();
+      case 'dc-confirm-end':
+        if (endNight('manual')) return leaveConfirm();
+        setText(el.confirmNote, 'NOT SAVED. NOTHING WAS CLEARED.');
+        return undefined;
       default: return undefined;
     }
   });
@@ -599,13 +690,13 @@ export function mount(root, { storagePrefix = APP } = {}) {
   }
 
   // ---------------------------------------------------------------- time
-  function refresh() {
+  function refresh(retry = true) {
     if (document.hidden) return;
-    if (!checkNightEnd() && cur.screen === 'stats') renderStats();
+    if (!checkNightEnd({ retry }) && cur.screen === 'stats') renderStats();
   }
-  setInterval(refresh, 1000);
-  document.addEventListener('visibilitychange', refresh);
-  window.addEventListener('pageshow', refresh);
+  setInterval(() => refresh(false), 1000);
+  document.addEventListener('visibilitychange', () => refresh());
+  window.addEventListener('pageshow', () => refresh());
 
   // ---------------------------------------------------------------- boot
   checkNightEnd();
