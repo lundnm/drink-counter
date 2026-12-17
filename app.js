@@ -1,4 +1,6 @@
-// Drink Counter for Meta Ray-Ban Display (brief r4).
+// Drink Counter for Meta Ray-Ban Display. v3 (brief r7, "Neon Glassworks"):
+// new look and motion only. Every count, price, BAC, Undo, night-end and
+// saved-night rule, and every storage key and format, is exactly v2's.
 //
 // Platform patterns (docs/PLATFORM.md):
 // - Native buttons and inputs; Chromium spatial navigation owns focus movement.
@@ -12,8 +14,29 @@
 // mount(root) scopes every lookup to its root element so the future modular
 // HUD can host this app as a module. Standalone, it mounts itself below.
 
-import { createSprite, replayClass } from './kit/sprite.js';
-import { GLASSES } from './kit/glasses.js';
+import { createGlass, wake } from './glass.js?v=6';
+
+// Restart a one-shot CSS animation on a node.
+function replayClass(node, cls) {
+  node.classList.remove(cls);
+  void node.offsetWidth;
+  node.classList.add(cls);
+}
+
+// ------------------------------------------------------------------ viewport (AC-21)
+// The glasses' WebView may report a tiny or late height (calculator BUG-1).
+// Size from the largest height any API reports; if it is under 0.6 x the
+// width (collapsed or unknown), use the width, because the display is square.
+function fitViewport() {
+  const de = document.documentElement;
+  const vv = window.visualViewport;
+  const w = Math.max(window.innerWidth || 0, de.clientWidth || 0, vv ? vv.width : 0) || 600;
+  let h = Math.max(window.innerHeight || 0, de.clientHeight || 0, vv ? vv.height : 0);
+  if (!(h >= w * 0.6)) h = w;
+  de.style.setProperty('--dc-w', `${Math.round(w)}px`);
+  de.style.setProperty('--dc-h', `${Math.round(h)}px`);
+  de.style.setProperty('--dc-u', `${(Math.min(w, h) / 100).toFixed(3)}px`);
+}
 
 const APP = 'drink-counter';
 const TYPES = ['beer', 'shot', 'cocktail', 'wine'];
@@ -279,6 +302,8 @@ export function mount(root, { storagePrefix = APP } = {}) {
     checkAmount: byId('dc-check-amount'), checkFor: byId('dc-check-for'), checkRow: byId('dc-check-row'),
     checkYes: byId('dc-check-yes'), checkFix: byId('dc-check-fix'), confirmNote: byId('dc-confirm-note'),
     nightsList: byId('dc-nights-list'), nightsEmpty: byId('dc-nights-empty'),
+    ripple: byId('dc-ripple'), hero: root.querySelector('.dc-step__hero'),
+    timeline: byId('dc-timeline'), tlMarks: byId('dc-tl-marks'),
   };
   const CONFIRM_NOTE = el.confirmNote.textContent;
   const SETTINGS_NOTE = el.settingsMsg.textContent;
@@ -295,13 +320,14 @@ export function mount(root, { storagePrefix = APP } = {}) {
   let statusTimer = 0;
   let archiveFailAt = 0;    // when the last archive attempt failed (0 = none pending)
 
-  // Glass sprites on the Home grid.
+  // Neon glasses on the Home grid (glass.js).
   const gridArt = {};
   for (const type of TYPES) {
-    const s = createSprite(GLASSES[type]);
-    root.querySelector(`[data-art="${type}"]`).append(s.el);
-    gridArt[type] = s;
+    const g = createGlass(type);
+    root.querySelector(`[data-art="${type}"]`).append(g.el);
+    gridArt[type] = g;
   }
+  let shownTotal = null;   // what TONIGHT last showed, for the odometer roll
 
   // ---------------------------------------------------------------- persistence
   // A failed write leaves a lasting NOT SAVED sign on Home until a later
@@ -368,6 +394,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     const screen = SCREENS.includes(st.screen) ? st.screen : 'home';
     for (const s of screens) s.hidden = s.dataset.screen !== screen;
     render(screen);
+    wake();
     if (moveFocus && !focusId(st.focus)) {
       if (screen === 'home' && step) focusPriceRow();
       else if (DEFAULT_FOCUS[screen]) focusId(DEFAULT_FOCUS[screen]);
@@ -456,7 +483,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   // ---------------------------------------------------------------- Home
   function renderHome() {
     const { byType, total } = totals(night.drinks);
-    setText(el.total, String(total));
+    rollTotal(total);
     for (const t of TYPES) {
       setText(root.querySelector(`[data-count="${t}"]`), String(byType[t]));
       const art = gridArt[t];
@@ -484,6 +511,20 @@ export function mount(root, { storagePrefix = APP } = {}) {
     el.check.hidden = !check;
   }
 
+  // TONIGHT rolls to its new value like an odometer (AC-20c). The element
+  // always holds the real number; the old one rides along in data-prev.
+  function rollTotal(total) {
+    const text = String(total);
+    if (el.total.textContent === text) { shownTotal = total; return; }
+    if (shownTotal !== null && !document.hidden) {
+      el.total.dataset.prev = el.total.textContent;
+      el.total.dataset.dir = total > shownTotal ? 'up' : 'down';
+      el.total.textContent = text;
+      replayClass(el.total, 'is-rolling');
+    } else el.total.textContent = text;
+    shownTotal = total;
+  }
+
   function logDrink(type) {
     if (step) return;
     checkNightEnd();
@@ -498,12 +539,12 @@ export function mount(root, { storagePrefix = APP } = {}) {
     if (step) return;
     checkNightEnd();
     const d = lastDrink();
-    if (!d) { replayClass(el.undo, 'px-blink'); return; }
+    if (!d) { replayClass(el.undo, 'is-shake'); return; }
     night.drinks = night.drinks.filter((x) => x !== d);
     saveNight();
     const art = gridArt[d.type];
     if (totals(night.drinks).byType[d.type] === 0) art.drain(600).then(() => renderHome());
-    else replayClass(art.el, 'px-blink');
+    else art.nudge(0, 1);
     renderHome();
     setStatus(`REMOVED ${d.size}× ${LABEL[d.type]}`);
   }
@@ -514,14 +555,17 @@ export function mount(root, { storagePrefix = APP } = {}) {
     // Back during the step must skip it, so the step is a history entry.
     replaceEntry({ ...cur, focus: `dc-log-${d.type}` });
     pushEntry({ screen: 'home', step: d.id });
-    bigArt = createSprite(GLASSES[d.type], { large: true });
+    if (bigArt) bigArt.dispose();
+    bigArt = createGlass(d.type, { size: 'big' });
     el.stepArt.replaceChildren(bigArt.el);
+    el.hero.dataset.type = d.type;
     el.badge.hidden = true;
     setText(el.stepMsg, '');
     setStatus('', 0);   // the last drink's note must not sit over this one's step (BUG-2)
     show(cur, { moveFocus: false });
     focusPriceRow();
     pourSequence(d.size, true);
+    replayClass(el.ripple, 'is-on');   // one ring of light per log (AC-20c)
   }
 
   function renderStep() {
@@ -554,7 +598,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     if (size > 1) {
       el.badge.textContent = `${size}×`;
       el.badge.hidden = false;
-      replayClass(el.badge, 'px-stamp');
+      replayClass(el.badge, 'is-on');
     }
   }
 
@@ -565,7 +609,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     d.size = n;
     saveNight();
     renderHome();
-    if (changed) pourSequence(n, false);
+    if (changed) { pourSequence(n, false); if (n > 1) replayClass(el.ripple, 'is-on'); }
     focusPriceRow();
   }
 
@@ -661,6 +705,35 @@ export function mount(root, { storagePrefix = APP } = {}) {
     const b = bac(night.drinks, profile, t);
     setText(el.bac, b !== null ? `~${b.toFixed(2)}%` : profile.weightLb ? 'SET SEX' : 'SET WEIGHT');
     setText(el.caveat, CAVEAT);
+    renderTimeline(t);
+  }
+
+  // TONIGHT TIMELINE (AC-19): first drink on the left, now on the right, one
+  // mark per drink at its logged time. Marks are rebuilt only when the drinks
+  // change; the 1 s refresh just moves them as "now" advances.
+  let tlKey = '';
+  function renderTimeline(t) {
+    const drinks = [...night.drinks].sort((a, b) => a.t - b.t);
+    el.timeline.hidden = drinks.length === 0;
+    if (!drinks.length) { tlKey = ''; el.tlMarks.replaceChildren(); return; }
+    const key = drinks.map((d) => `${d.id}:${d.size}`).join(',');
+    if (key !== tlKey) {
+      tlKey = key;
+      el.tlMarks.replaceChildren(...drinks.map((d) => {
+        const m = span('dc-tl__mark');
+        m.dataset.type = d.type;
+        m.dataset.size = String(d.size);
+        m.dataset.t = String(d.t);
+        return m;
+      }));
+    }
+    const first = drinks[0].t;
+    const spanMs = Math.max(60000, t - first);
+    for (const m of el.tlMarks.children) {
+      const pct = Math.max(0, Math.min(100, ((Number(m.dataset.t) - first) / spanMs) * 100));
+      const left = `${pct.toFixed(2)}%`;
+      if (m.style.left !== left) m.style.left = left;
+    }
   }
 
   function renderConfirm() {
@@ -686,7 +759,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   function nightCard(n) {
     const v = nightView(n);
     const card = document.createElement('article');
-    card.className = 'px-panel dc-night';
+    card.className = 'dc-night';
     card.dataset.start = String(n.start);
     const top = document.createElement('p');
     top.className = 'dc-night__top';
@@ -697,9 +770,9 @@ export function mount(root, { storagePrefix = APP } = {}) {
       const item = span('dc-night__glass');
       item.dataset.type = t;
       item.setAttribute('aria-label', `${LABEL[t]} ${v.byType[t]}`);
-      const art = createSprite(GLASSES[t]);
-      if (v.byType[t] > 0) art.full();
-      item.append(art.el, span('dc-night__n', String(v.byType[t])));
+      const art = span('dc-night__art');
+      art.append(createGlass(t, { size: 'mini', level: v.byType[t] > 0 ? 1 : 0 }).el);
+      item.append(art, span('dc-night__n', String(v.byType[t])));
       row.append(item);
     }
     row.append(span('dc-night__total', `${v.total} ${v.total === 1 ? 'DRINK' : 'DRINKS'}`));
@@ -772,6 +845,21 @@ export function mount(root, { storagePrefix = APP } = {}) {
     input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(commit, 800); });
   }
 
+  // ---------------------------------------------------------------- slosh on focus (AC-20a)
+  // Focus moving onto a glass that holds liquid nudges it from the direction
+  // it came: the surface tilts toward the swipe and settles. Pure visuals;
+  // focus itself is the browser's.
+  root.addEventListener('focusin', (e) => {
+    const b = e.target.closest && e.target.closest('.dc-glass');
+    if (!b || !e.relatedTarget || !root.contains(e.relatedTarget)) return;
+    const a = e.relatedTarget.getBoundingClientRect();
+    const r = b.getBoundingClientRect();
+    const dx = (r.left + r.width / 2) - (a.left + a.width / 2);
+    const dy = (r.top + r.height / 2) - (a.top + a.height / 2);
+    const len = Math.hypot(dx, dy) || 1;
+    gridArt[b.dataset.type].nudge(dx / len, dy / len);
+  });
+
   // ---------------------------------------------------------------- time
   function refresh(retry = true) {
     if (document.hidden) return;
@@ -803,6 +891,11 @@ export function mount(root, { storagePrefix = APP } = {}) {
 const appRoot = document.querySelector(`[data-app="${APP}"]`);
 if (appRoot && !appRoot.dataset.mounted) {
   appRoot.dataset.mounted = 'true';
+  fitViewport();
+  for (const ev of ['resize', 'load', 'pageshow']) window.addEventListener(ev, fitViewport);
+  try { if (window.visualViewport) window.visualViewport.addEventListener('resize', fitViewport); } catch { /* optional */ }
+  setTimeout(fitViewport, 120);
+  setTimeout(fitViewport, 600);
   mount(appRoot);
   // Offline app shell, so the app still opens at a bar with no signal (after
   // one online load). Failure here never blocks the app.

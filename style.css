@@ -1,33 +1,79 @@
-/* Drink Counter layout. Look and controls come from kit/px.css (8-bit kit).
-   Everything app-specific is scoped under .dc so the app can later sit
-   inside the modular HUD next to other apps.
+/* Drink Counter v3, "Neon Glassworks" (brief r7).
+   Light on glass: neon line-art glasses, glowing type, nothing solid lit.
+   Everything is scoped under .dc so the app can later sit inside the
+   modular HUD next to other apps.
 
    Rules (docs/PLATFORM.md): #000 canvas (transparent on the glasses), bright
-   text on bounded surfaces, sizes derived from the viewport, controls kept
-   away from the edges, nothing layered over a control. */
+   text on bounded surfaces, no lit panels, controls kept away from the edges,
+   nothing layered over a control.
+
+   Sizing (AC-21, calculator BUG-1): app.js measures the real viewport and
+   sets --dc-w, --dc-h and --u (1% of the short side). A collapsed or late
+   height falls back to the width, because the display is square. Every size
+   below derives from --u, with 1vmin and 100vh as the no-JS fallbacks, and
+   text never goes under 18px. */
+
+@font-face {
+  font-family: "DCSans";
+  src: url("fonts/dc-sans.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "DCHolo";
+  src: url("fonts/dc-display.woff2?v=6") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
 
 * { box-sizing: border-box; }
 
 html, body {
   margin: 0;
   inline-size: 100%;
-  block-size: 100%;
+  min-block-size: var(--dc-h, 100vh);
   background: #000;
 }
-body {
-  min-inline-size: 0;
-  overflow: hidden;
-  color: var(--px-fg);
-}
+body { overflow: hidden; }
 
 .dc {
-  --dc-pad: clamp(20px, 4vmin, 32px);
-  --dc-gap: clamp(12px, 2.67vmin, 20px);
+  --u: var(--dc-u, 1vmin);
+  --sans: "DCSans", "Archivo", system-ui, sans-serif;
+  --holo: "DCHolo", "DCSans", system-ui, sans-serif;
+
+  /* palette: bright only (black is see-through) */
+  --ink: #eef8ff;
+  --ink-2: #a9c3d8;
+  --cyan: #7df9ff;
+  --warn: #ffb4a0;
+  --line: rgba(140, 215, 255, 0.5);
+  --focus: #7df9ff;
+  --beer: #ffb23e;
+  --shot: #5cf1ff;
+  --cocktail: #ff5ad9;
+  --wine: #c792ff;
+
+  /* type steps from the real viewport, never under 18px */
+  --fs-s: max(18px, calc(var(--u) * 3.34));
+  --fs-m: max(20px, calc(var(--u) * 4.3));
+  --fs-l: max(26px, calc(var(--u) * 6.4));
+  --fs-xl: max(34px, calc(var(--u) * 9.4));
+  --pad: max(14px, calc(var(--u) * 4));
+  --gap: max(8px, calc(var(--u) * 2.6));
+  --radius: calc(var(--u) * 2.6);
+  --ctl-h: max(44px, calc(var(--u) * 10.6));
+
   position: relative;
-  inline-size: 100%;
-  block-size: 100%;
-  font-size: var(--px-fs-s);
-  color: var(--px-fg);
+  inline-size: min(var(--dc-w, 100%), calc(var(--dc-h, 100vh) * 1.1));
+  max-inline-size: 100%;
+  block-size: var(--dc-h, 100vh);
+  margin-inline: auto;
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: var(--fs-s);
+  color: var(--ink);
 }
 .dc [hidden] { display: none !important; }
 .dc h1, .dc p, .dc dl, .dc dd { margin: 0; }
@@ -36,182 +82,477 @@ body {
 .dc-screen {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: var(--dc-gap);
+  gap: var(--gap);
   inline-size: 100%;
   block-size: 100%;
-  padding: var(--dc-pad);
+  padding: var(--pad);
 }
-.dc-main {
-  min-block-size: 0;
-  display: grid;
-}
+.dc-main { min-block-size: 0; display: grid; }
 
 .dc-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--dc-gap);
+  gap: var(--gap);
   min-inline-size: 0;
-  padding-inline: var(--px-bw);
+  padding-inline: calc(var(--u) * 1);
 }
-.dc-title { font-size: var(--px-fs-m); font-weight: 700; line-height: 1.2; }
-.dc-tonight { font-size: var(--px-fs-m); font-weight: 700; line-height: 1.1; white-space: nowrap; }
-.dc-tonight__n { font-size: var(--px-fs-l); color: var(--px-yellow); }
+.dc-title {
+  font-family: var(--holo);
+  font-size: var(--fs-m);
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  color: var(--ink);
+  text-shadow: 0 0 calc(var(--u) * 1.4) rgba(125, 249, 255, 0.55);
+}
+
+/* ---- TONIGHT with its odometer number (AC-20c).
+   #dc-total always holds the real number. On a change app.js puts the old
+   value in data-prev, which ::before shows just above (or below, for Undo),
+   and the whole column rolls into place. */
+.dc-tonight {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
+  font-family: var(--holo);
+  font-size: var(--fs-m);
+  letter-spacing: 0.08em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.dc-tonight__label { color: var(--ink-2); }
+.dc-odo {
+  display: inline-block;
+  overflow: hidden;
+  block-size: 1.2em;
+  font-size: var(--fs-l);
+  line-height: 1.2;
+  vertical-align: bottom;
+}
+.dc-tonight__n {
+  position: relative;
+  display: inline-block;
+  color: #fff;
+  text-shadow: 0 0 calc(var(--u) * 0.8) rgba(125, 249, 255, 0.7);
+}
+.dc-tonight__n::before {
+  content: attr(data-prev);
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: 100%;
+}
+.dc-tonight__n[data-dir="down"]::before { inset-block-end: auto; inset-block-start: 100%; }
+.dc-tonight__n.is-rolling { animation: dc-roll-up 520ms cubic-bezier(0.2, 0.9, 0.25, 1.15) both; }
+.dc-tonight__n.is-rolling[data-dir="down"] { animation-name: dc-roll-down; }
+@keyframes dc-roll-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes dc-roll-down { from { transform: translateY(-100%); } to { transform: translateY(0); } }
+
 .dc-save-warn {
   flex: none;
-  padding: 0.1em 0.4em;
-  border: var(--px-bw) dashed var(--px-peach);
-  font-size: var(--px-fs-s);
-  color: var(--px-peach);
+  padding: 0.1em 0.5em;
+  border: 2px dashed var(--warn);
+  border-radius: calc(var(--u) * 1.2);
+  font-size: var(--fs-s);
+  color: var(--warn);
   white-space: nowrap;
 }
 .dc-save-warn:not([hidden]) + .dc-status { display: none; }
 .dc-status {
   min-inline-size: 0;
-  font-size: var(--px-fs-s);
-  color: var(--px-peach);
+  font-size: var(--fs-s);
+  color: var(--cyan);
   text-align: end;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: clip;
+  text-shadow: 0 0 calc(var(--u) * 1.2) rgba(125, 249, 255, 0.5);
 }
 
-/* A row of pixel buttons that share the width. */
-.dc-row {
+/* ---- Neon buttons: a thin glowing contour, never a lit face.
+   Focus is shape as well as light: a second ring appears outside the
+   contour, the contour thickens and the control lifts slightly. */
+.dc-btn {
+  --c: var(--line);
+  --glow: rgba(125, 249, 255, 0.5);
+  position: relative;
   display: flex;
-  gap: var(--dc-gap);
+  align-items: center;
+  justify-content: center;
+  gap: 0.3em;
   min-inline-size: 0;
+  min-block-size: var(--ctl-h);
+  margin: 0;
+  padding: 0.25em 0.6em;
+  font: inherit;
+  font-size: var(--fs-s);
+  line-height: 1.12;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  text-align: center;
+  background: transparent;
+  border: 2px solid var(--c);
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 calc(var(--u) * 2) rgba(125, 249, 255, 0.07);
+  cursor: default;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1.3), box-shadow 160ms ease, border-color 120ms ease, background-color 120ms ease;
 }
-.dc-row > * { flex: 1 1 0; min-inline-size: 0; }
-.dc-foot .dc-undo { flex-grow: 1.7; }
+.dc-btn:focus,
+.dc-field:focus-within {
+  --c: var(--focus);
+  outline: 3px solid var(--focus);
+  outline-offset: max(4px, calc(var(--u) * 0.9));
+  color: #fff;
+  background: rgba(125, 249, 255, 0.07);
+  box-shadow: 0 0 calc(var(--u) * 2.4) var(--glow), inset 0 0 calc(var(--u) * 2.4) rgba(125, 249, 255, 0.2), inset 0 0 0 1px var(--focus);
+  transform: scale(1.03);
+}
 
-/* ---- Home: 2x2 glass grid */
+/* A toggle that is chosen: a check mark and a doubled contour, so the state
+   is shape and text, not color alone. */
+.dc-btn[aria-pressed="true"] {
+  --c: var(--ink);
+  color: #fff;
+  box-shadow: inset 0 0 0 3px #000, inset 0 0 0 5px var(--ink), inset 0 0 calc(var(--u) * 2.4) rgba(255, 255, 255, 0.12);
+}
+.dc-btn[aria-pressed="true"]::before { content: "\2713"; }
+.dc-btn[aria-pressed="true"]:focus {
+  --c: var(--focus);
+  box-shadow: 0 0 calc(var(--u) * 2.4) var(--glow), inset 0 0 0 3px #000, inset 0 0 0 5px var(--focus);
+}
+
+/* Present but nothing to do: dashed and dimmer, still focusable. */
+.dc-btn[aria-disabled="true"] {
+  --c: var(--ink-2);
+  color: var(--ink-2);
+  border-style: dashed;
+  box-shadow: none;
+}
+.dc-btn[aria-disabled="true"]:focus { color: #fff; border-color: var(--focus); }
+.dc-btn.is-shake { animation: dc-shake 360ms ease; }
+@keyframes dc-shake {
+  20% { translate: -6px 0; } 40% { translate: 5px 0; } 60% { translate: -3px 0; } 80% { translate: 2px 0; }
+}
+
+/* ---- Composer field styled as a button.
+   <label class="dc-btn dc-field"><span>TEXT</span><input type="text"></label>
+   The input sits over its own face (nothing covers the control) with a
+   transparent background, so the label text shows through. The input is
+   kept empty; the app reads committed text from change/input. */
+.dc-field input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font: inherit;
+  outline: none;
+  cursor: default;
+}
+
+/* A row of buttons that share the width. */
+.dc-row { display: flex; gap: var(--gap); min-inline-size: 0; }
+.dc-row > * { flex: 1 1 0; min-inline-size: 0; }
+.dc-foot .dc-undo { flex-grow: 1.7; white-space: nowrap; }
+
+/* ---- Home: 2x2 glass grid.
+   Rows never shrink below a width-based floor, so a wrong height can't
+   flatten the glasses into lines (AC-21). */
 .dc-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(0, 1fr));
-  gap: var(--dc-gap);
+  grid-template-rows: repeat(2, minmax(calc(var(--u) * 26), 1fr));
+  gap: var(--gap);
   min-block-size: 0;
 }
 .dc-glass {
+  --hue: var(--ink);
+  --c: color-mix(in srgb, var(--hue) 45%, transparent);
+  --glow: color-mix(in srgb, var(--hue) 55%, transparent);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas: "label label" "art count";
-  align-items: center;
+  align-items: end;
   justify-items: start;
-  column-gap: calc(var(--dc-gap) * 1.25);
-  row-gap: calc(var(--dc-gap) * 0.5);
-  inline-size: auto;
-  block-size: auto;
+  column-gap: calc(var(--u) * 1.6);
+  row-gap: calc(var(--u) * 0.6);
   min-block-size: 0;
-  padding: calc(var(--dc-gap) * 0.75) var(--dc-gap);
+  padding: calc(var(--u) * 1.8) calc(var(--u) * 2.4) calc(var(--u) * 1.6);
   text-align: start;
 }
-.dc-glass__label { grid-area: label; font-size: var(--px-fs-m); line-height: 1.1; }
-.dc-glass__art { grid-area: art; display: block; align-self: end; }
-.dc-glass__count { grid-area: count; align-self: end; font-size: var(--px-fs-xl); line-height: 1; color: var(--px-yellow); }
-.dc-glass:focus .dc-glass__count { color: var(--px-white); }
-
-/* Undo with nothing to undo keeps its place and says why. */
-.dc-undo { white-space: nowrap; }
+.dc-glass[data-type="beer"] { --hue: var(--beer); }
+.dc-glass[data-type="shot"] { --hue: var(--shot); }
+.dc-glass[data-type="cocktail"] { --hue: var(--cocktail); }
+.dc-glass[data-type="wine"] { --hue: var(--wine); }
+.dc-glass:focus { --c: var(--hue); outline-color: var(--hue); background: color-mix(in srgb, var(--hue) 8%, transparent); }
+.dc-glass__label {
+  grid-area: label;
+  font-family: var(--holo);
+  font-size: var(--fs-s);
+  letter-spacing: 0.08em;
+  line-height: 1.1;
+  color: color-mix(in srgb, var(--hue) 70%, #fff);
+}
+.dc-glass__art {
+  grid-area: art;
+  display: block;
+  align-self: end;
+  block-size: min(calc(var(--u) * 21), 100%);
+  aspect-ratio: 100 / 114;
+  min-block-size: calc(var(--u) * 12);
+  transform-origin: 50% 100%;
+  transition: transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1.4), opacity 160ms ease;
+  opacity: 0.8;
+}
+.dc-glass:focus .dc-glass__art { transform: translateY(-3%) scale(1.07); opacity: 1; }
+.dc-glass__count {
+  grid-area: count;
+  align-self: end;
+  justify-self: end;
+  font-family: var(--holo);
+  font-size: var(--fs-xl);
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 0 calc(var(--u) * 0.7) var(--glow);
+}
+.dc-glass-svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; }
 
 /* ---- Price step (replaces the grid while open) */
 .dc-step {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto auto auto;
-  gap: var(--dc-gap);
+  grid-template-rows: minmax(calc(var(--u) * 26), 1fr) auto auto auto;
+  gap: var(--gap);
   min-block-size: 0;
 }
 .dc-step__hero {
+  --hue: var(--ink);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: calc(var(--dc-gap) * 2);
+  gap: calc(var(--u) * 5);
   min-block-size: 0;
+  overflow: hidden;
 }
-.dc-step__art { position: relative; }
-.dc-badge { inset-block-start: 16%; inset-inline-start: -20%; transform: rotate(-6deg); }
-.dc-step__what { display: grid; gap: 0.1em; justify-items: start; }
-.dc-step__label { font-size: var(--px-fs-m); line-height: 1.2; }
-.dc-step__count { font-size: var(--px-fs-xl); line-height: 1; color: var(--px-yellow); }
-.dc-sizes .px-btn, .dc-prices .px-btn { padding-inline: 0.4em; }
-.dc-prices .px-btn { line-height: 1.1; }
-.dc-msg { min-block-size: 1.3em; font-size: var(--px-fs-s); color: var(--px-peach); text-align: center; }
+.dc-step__hero[data-type="beer"] { --hue: var(--beer); }
+.dc-step__hero[data-type="shot"] { --hue: var(--shot); }
+.dc-step__hero[data-type="cocktail"] { --hue: var(--cocktail); }
+.dc-step__hero[data-type="wine"] { --hue: var(--wine); }
+.dc-step__art {
+  position: relative;
+  block-size: 100%;
+  max-block-size: calc(var(--u) * 36);
+  aspect-ratio: 100 / 114;
+  display: grid;
+  place-items: center;
+}
+.dc-step__glass { display: block; inline-size: 100%; block-size: 100%; }
+/* One ring of light ripples out from the glass on each log (AC-20c). */
+.dc-ripple {
+  position: absolute;
+  inset: 8%;
+  border: 3px solid var(--hue);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+.dc-ripple.is-on { animation: dc-ripple 1100ms cubic-bezier(0.1, 0.6, 0.3, 1) both; }
+@keyframes dc-ripple {
+  from { transform: scale(0.35); opacity: 0.95; border-width: 4px; }
+  to { transform: scale(1.35); opacity: 0; border-width: 1px; }
+}
+.dc-badge {
+  position: absolute;
+  inset-block-start: 4%;
+  inset-inline-end: -26%;
+  padding: 0.05em 0.3em;
+  font-family: var(--holo);
+  font-size: var(--fs-l);
+  line-height: 1.1;
+  color: #fff;
+  border: 3px solid var(--hue);
+  border-radius: calc(var(--u) * 1.6);
+  box-shadow: 0 0 calc(var(--u) * 2) var(--hue), inset 0 0 calc(var(--u) * 1.6) color-mix(in srgb, var(--hue) 45%, transparent);
+  text-shadow: 0 0 calc(var(--u) * 1.4) var(--hue);
+  transform: rotate(-8deg);
+}
+.dc-badge.is-on { animation: dc-badge 420ms cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+@keyframes dc-badge { from { transform: rotate(-30deg) scale(1.8); opacity: 0; } to { transform: rotate(-8deg) scale(1); opacity: 1; } }
+.dc-step__what { display: grid; gap: 0.15em; justify-items: start; }
+.dc-step__label {
+  font-family: var(--holo);
+  font-size: var(--fs-m);
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  color: color-mix(in srgb, var(--hue) 70%, #fff);
+}
+.dc-step__count {
+  font-family: var(--holo);
+  font-size: var(--fs-xl);
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 0 calc(var(--u) * 0.8) var(--hue);
+}
+.dc-sizes .dc-btn, .dc-prices .dc-btn { padding-inline: 0.35em; }
+.dc-price--quick { font-family: var(--holo); letter-spacing: 0.03em; }
+.dc-msg { min-block-size: 1.3em; font-size: var(--fs-s); color: var(--warn); text-align: center; }
 
 /* ---- Stats */
-.dc-dl { display: grid; align-content: start; gap: var(--dc-gap); }
+.dc-dl { display: grid; align-content: start; gap: calc(var(--gap) * 1.1); }
 .dc-stat {
   display: grid;
-  grid-template-columns: 3.6em minmax(0, 1fr);
-  gap: var(--dc-gap);
+  grid-template-columns: 3.7em minmax(0, 1fr);
+  gap: var(--gap);
   align-items: baseline;
-  padding-inline: var(--px-bw);
+  padding-inline: calc(var(--u) * 1);
 }
-.dc-stat dt { font-size: var(--px-fs-s); color: var(--px-gray); }
-.dc-stat dd { display: grid; gap: 0.25em; min-inline-size: 0; }
-.dc-v-l { font-size: var(--px-fs-m); line-height: 1.2; color: var(--px-white); }
-.dc-v-s { font-size: var(--px-fs-s); line-height: 1.3; color: var(--px-white); }
-.dc-caveat { font-size: var(--px-fs-s); line-height: 1.3; color: var(--px-white); }
+.dc-stat dt { font-family: var(--holo); font-size: var(--fs-s); letter-spacing: 0.06em; color: var(--ink-2); }
+.dc-stat dd { display: grid; gap: 0.3em; min-inline-size: 0; }
+.dc-pace { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.7em; row-gap: 0.1em; }
+.dc-v-l {
+  font-family: var(--holo);
+  font-size: var(--fs-m);
+  line-height: 1.2;
+  color: #fff;
+  text-shadow: 0 0 calc(var(--u) * 1.2) rgba(125, 249, 255, 0.55);
+}
+.dc-v-s { font-size: var(--fs-s); line-height: 1.3; color: var(--ink); }
+.dc-caveat { font-size: var(--fs-s); line-height: 1.3; color: var(--ink); }
+
+/* TONIGHT TIMELINE (AC-19): first drink on the left, now on the right.
+   Each drink is a dot in its type's hue; a double or triple is bigger and
+   ringed (shape, not only color). */
+.dc-tl {
+  position: relative;
+  display: block;
+  block-size: calc(var(--u) * 5.4);
+  margin-block-start: calc(var(--u) * 0.6);
+  margin-inline: calc(var(--u) * 2) calc(var(--u) * 2.4);
+}
+.dc-tl__line {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 50%;
+  block-size: 2px;
+  translate: 0 -50%;
+  background: linear-gradient(90deg, rgba(125, 249, 255, 0.35), var(--cyan));
+  box-shadow: 0 0 calc(var(--u) * 1) rgba(125, 249, 255, 0.6);
+}
+.dc-tl__now {
+  position: absolute;
+  inset-inline-end: -2px;
+  inset-block: 18%;
+  inline-size: 3px;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 0 calc(var(--u) * 1.2) var(--cyan);
+}
+.dc-tl__marks { position: absolute; inset: 0; }
+.dc-tl__mark {
+  --hue: var(--ink);
+  --d: calc(var(--u) * 2);
+  position: absolute;
+  inset-block-start: 50%;
+  inline-size: var(--d);
+  block-size: var(--d);
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--hue);
+  box-shadow: 0 0 calc(var(--u) * 1) var(--hue);
+}
+.dc-tl__mark[data-type="beer"] { --hue: var(--beer); }
+.dc-tl__mark[data-type="shot"] { --hue: var(--shot); }
+.dc-tl__mark[data-type="cocktail"] { --hue: var(--cocktail); }
+.dc-tl__mark[data-type="wine"] { --hue: var(--wine); }
+.dc-tl__mark[data-size="2"] { --d: calc(var(--u) * 3); box-shadow: 0 0 0 2px #000, 0 0 0 4px var(--hue), 0 0 calc(var(--u) * 1.4) var(--hue); }
+.dc-tl__mark[data-size="3"] { --d: calc(var(--u) * 3.8); box-shadow: 0 0 0 2px #000, 0 0 0 4px var(--hue), 0 0 0 6px #000, 0 0 0 8px var(--hue); }
+
+/* ---- Stats footer: SETTINGS · LAST 3 NIGHTS · END NIGHT */
+.dc-stats-foot .dc-btn { padding-inline: 0.3em; }
+.dc-stats-foot .dc-open-nights { flex-grow: 1.45; }
 
 /* ---- Settings */
-.dc-form { display: grid; align-content: start; gap: calc(var(--dc-gap) * 0.75); }
-.dc-label { font-size: var(--px-fs-s); color: var(--px-gray); padding-inline: var(--px-bw); }
-.dc-wide { display: flex; inline-size: auto; }
-.dc-note { font-size: var(--px-fs-s); line-height: 1.3; color: var(--px-peach); padding-inline: var(--px-bw); }
-.dc-form .dc-label:not(:first-child) { margin-block-start: calc(var(--dc-gap) * 0.5); }
+.dc-form { display: grid; align-content: start; gap: calc(var(--gap) * 0.8); }
+.dc-label { font-family: var(--holo); font-size: var(--fs-s); letter-spacing: 0.06em; color: var(--ink-2); padding-inline: calc(var(--u) * 1); }
+.dc-wide { display: flex; }
+.dc-note { font-size: var(--fs-s); line-height: 1.3; color: var(--ink-2); padding-inline: calc(var(--u) * 1); }
+.dc-form .dc-label:not(:first-child) { margin-block-start: calc(var(--gap) * 0.6); }
 
 /* ---- End-night confirm */
 .dc-confirm { grid-template-rows: minmax(0, 1fr) auto; }
-.dc-confirm__body { align-content: center; justify-items: center; gap: var(--dc-gap); text-align: center; }
-.dc-confirm__q { font-size: var(--px-fs-l); line-height: 1.3; }
-.dc-confirm__sum { font-size: var(--px-fs-m); color: var(--px-yellow); white-space: nowrap; }
+.dc-confirm__body { align-content: center; justify-items: center; gap: var(--gap); text-align: center; }
+.dc-confirm__q {
+  display: grid;
+  gap: 0.35em;
+  font-family: var(--holo);
+  font-size: var(--fs-l);
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  text-shadow: 0 0 calc(var(--u) * 1.6) rgba(125, 249, 255, 0.6);
+}
+.dc-confirm__sum { font-family: var(--sans); font-size: var(--fs-m); color: var(--cyan); white-space: nowrap; }
 
 /* ---- Price check (over $50), replaces the price step while open */
 .dc-check {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto auto;
-  gap: var(--dc-gap);
+  gap: var(--gap);
   min-block-size: 0;
 }
-.dc-check__body { display: grid; align-content: center; justify-items: center; gap: 0.3em; text-align: center; }
-.dc-check__q { font-size: var(--px-fs-xl); line-height: 1.1; color: var(--px-yellow); }
-.dc-check__for { font-size: var(--px-fs-s); color: var(--px-gray); }
-.dc-check__row .px-btn { padding-inline: 0.4em; line-height: 1.1; }
+.dc-check__body { display: grid; align-content: center; justify-items: center; gap: 0.4em; text-align: center; }
+.dc-check__q {
+  font-family: var(--sans);
+  font-size: var(--fs-xl);
+  line-height: 1.1;
+  color: #fff;
+  text-shadow: 0 0 calc(var(--u) * 2) var(--warn);
+}
+.dc-check__for { font-size: var(--fs-s); color: var(--ink-2); }
+.dc-check__row .dc-btn { padding-inline: 0.4em; }
 .dc-check__row .dc-check__fix { flex-grow: 2; }
 .dc-check__row[data-single] { justify-content: center; }
 .dc-check__row[data-single] .dc-check__yes { flex: 0 1 50%; }
 
-/* ---- Stats footer: SETTINGS · LAST 3 NIGHTS · END NIGHT */
-.dc-stats-foot .px-btn { padding-inline: 0.3em; line-height: 1.1; }
-.dc-stats-foot .dc-open-nights { flex-grow: 1.45; }
-
-/* ---- Last 3 nights: up to three cards, newest first, no scrolling */
-.dc-nights { --dc-u-s: 4px; }
-@supports (width: round(down, 1px, 1px)) {
-  .dc-nights { --dc-u-s: max(3px, round(down, 0.7vmin, 1px)); }
-}
-.dc-nights-list { display: grid; align-content: start; gap: var(--dc-gap); min-block-size: 0; }
+/* ---- Last 3 nights: up to three cards, newest first, no scrolling.
+   Cards are a thin contour (dimmer than a button, so never mistaken for one). */
+.dc-nights-list { display: grid; grid-auto-rows: minmax(0, auto); align-content: start; gap: var(--gap); min-block-size: 0; }
 .dc-night {
   display: grid;
-  gap: calc(var(--dc-gap) * 0.5);
-  padding: calc(var(--dc-gap) * 0.6) calc(var(--dc-gap) * 0.75);
+  gap: calc(var(--u) * 1.2);
+  padding: calc(var(--u) * 1.6) calc(var(--u) * 2.4);
+  border: 1.5px solid rgba(169, 195, 216, 0.45);
+  border-inline-start: 3px solid var(--cyan);
+  border-radius: var(--radius);
 }
 .dc-night__top {
   display: flex;
   align-items: baseline;
-  gap: var(--dc-gap);
-  font-size: var(--px-fs-s);
+  gap: calc(var(--u) * 2.4);
+  font-size: var(--fs-s);
   line-height: 1.2;
   white-space: nowrap;
 }
-.dc-night__date { color: var(--px-white); }
-.dc-night__len { color: var(--px-gray); }
-.dc-night__tab { margin-inline-start: auto; color: var(--px-yellow); }
-.dc-night__row { display: flex; align-items: flex-end; gap: calc(var(--dc-gap) * 0.6); min-inline-size: 0; }
-.dc-night__glass { display: inline-flex; align-items: flex-end; gap: 2px; }
-.dc-night__glass .px-sprite { --sprite-u: var(--dc-u-s); }
-.dc-night__n { font-size: var(--px-fs-s); line-height: 1; color: var(--px-yellow); }
-.dc-night__total { margin-inline-start: auto; font-size: var(--px-fs-s); line-height: 1; color: var(--px-white); white-space: nowrap; }
-.dc-nights-empty { display: grid; align-content: center; justify-items: center; gap: var(--dc-gap); text-align: center; }
-.dc-nights-empty__head { font-size: var(--px-fs-m); color: var(--px-white); }
+.dc-night__date { color: #fff; }
+.dc-night__len { color: var(--ink-2); }
+.dc-night__tab { margin-inline-start: auto; font-family: var(--holo); color: var(--cyan); }
+.dc-night__row { display: flex; align-items: flex-end; gap: calc(var(--u) * 1.6); min-inline-size: 0; }
+.dc-night__glass { display: inline-flex; align-items: flex-end; gap: calc(var(--u) * 0.5); }
+.dc-night__art { display: block; block-size: max(34px, calc(var(--u) * 8)); aspect-ratio: 100 / 114; }
+.dc-night__art .dc-glass-svg { inline-size: 100%; block-size: 100%; }
+.dc-night__n { font-family: var(--holo); font-size: var(--fs-s); line-height: 1; color: #fff; }
+.dc-night__total { margin-inline-start: auto; font-size: var(--fs-s); line-height: 1; color: #fff; white-space: nowrap; }
+.dc-nights-empty { display: grid; align-content: center; justify-items: center; gap: var(--gap); text-align: center; }
+.dc-nights-empty__head { font-family: var(--holo); font-size: var(--fs-m); letter-spacing: 0.06em; color: #fff; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dc *, .dc *::before { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+}
+
+/* Orbitron's "~" reads as a minus sign, so the BAC value ("~0.05%") and the
+   tab use the sans, whose tilde is unmistakable. */
+#dc-bac, #dc-tab { font-family: var(--sans); }
