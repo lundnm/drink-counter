@@ -7,7 +7,7 @@ const PREFIX = 'drink-counter-';
 // v4 cache = app v3, "Neon Glassworks" (brief r7). Each version's activation
 // deletes the older drink-counter- caches, so no older app.js can be served
 // offline again. The worker never touches localStorage (AC-18).
-const CACHE = `${PREFIX}v6`;
+const CACHE = `${PREFIX}v7`;
 const SHELL = [
   './',
   './style.css',

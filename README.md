@@ -1,6 +1,6 @@
 # Drink Counter
 
-A neon drink tracker for **Meta Ray-Ban Display** glasses. One pinch logs a drink and pours its glowing glass. Your count, pace, tab and a rough BAC estimate are a glance away.
+A neon drink tracker for **Meta Ray-Ban Display** glasses. One pinch logs a drink and pours its glowing glass. Your count, pace, tab and a rough BAC estimate are a glance away. BAC is a rough estimate. Never use it to decide whether to drive.
 
 **Launch URL:** https://lundnm.github.io/drink-counter/
 
@@ -20,11 +20,11 @@ A neon drink tracker for **Meta Ray-Ban Display** glasses. One pinch logs a drin
 - **Last 3 nights:** the three most recent nights, for reference. Each shows its date, length, tab and drinks by type.
 - **End night:** ends tonight. A night also ends on its own 3 hours after your last drink. Ended nights are saved, and only the newest 3 are kept.
 
-> **BAC is only a rough guess, never good enough to decide whether you can drive.** The app never shows a legal-limit marker, "safe", or "OK to drive".
+> **BAC is a rough estimate. Never use it to decide whether to drive.** In the app it reads "Only a rough guess, never good enough to decide whether you can drive." The app never shows a legal-limit marker, "safe", or "OK to drive".
 
 ## Data
 
-Everything stays on the glasses (`localStorage`, key prefix `drink-counter:`). Nothing is sent anywhere. Saved nights are capped at 3, and older ones are deleted.
+Everything stays on the glasses (`localStorage`, key prefix `drink-counter:`). The only thing sent anywhere is your rounded location, to Open-Meteo, for the status line's outside temperature. Saved nights are capped at 3, and older ones are deleted.
 
 ## Files
 

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Drink Counter",
-  "description": "One pinch logs a drink and pours its glowing glass; count, pace, tab and a rough BAC are a glance away.",
+  "description": "One pinch logs a drink and pours its glowing glass; count, pace, tab and a rough BAC are a glance away. BAC is a rough estimate. Never use it to decide whether to drive.",
   "appearance": {
     "theme_color": "#FFB23E",
     "icon": {
