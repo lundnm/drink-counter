@@ -86,8 +86,17 @@ body { overflow: hidden; }
   inline-size: 100%;
   block-size: 100%;
   padding: var(--pad);
+  padding-block-start: max(var(--pad), var(--sl-room));   /* r8 status line (AC-22) */
 }
 .dc-main { min-block-size: 0; display: grid; }
+/* r8 status line: the neon look, thin and dimmer than the glass labels. */
+.dc .sl {
+  --sl-font: var(--holo);
+  --sl-weight: 700;
+  --sl-tracking: 0.12em;
+  --sl-color: rgba(190, 236, 255, 0.5);
+  --sl-glow: 0 0 5px rgba(125, 249, 255, 0.35);
+}
 
 .dc-head {
   display: flex;

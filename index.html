@@ -10,10 +10,11 @@
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="preload" href="fonts/dc-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/dc-display.woff2?v=6" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="status-line.css?v=1">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
-  <main id="app" class="dc" data-app="drink-counter">
+  <main id="app" class="dc" data-app="drink-counter" data-sl-host>
 
     <!-- HOME: tonight's total, four glasses, Undo and Stats.
          While a drink's price step is open it replaces the glasses and the
@@ -170,6 +171,7 @@
   </main>
   <!-- ?v= forces a network fetch of new app code on the first launch after a
        deploy, even while the previous build is in the HTTP or offline cache. -->
-  <script type="module" src="app.js?v=6"></script>
+  <script src="status-line.js?v=1" data-key="drink-counter" defer></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>
