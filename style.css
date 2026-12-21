@@ -66,6 +66,7 @@ body { overflow: hidden; }
   --ctl-h: max(44px, calc(var(--u) * 10.6));
 
   position: relative;
+  isolation: isolate;   /* the light pools and the opening sit above the page's black */
   inline-size: min(var(--dc-w, 100%), calc(var(--dc-h, 100vh) * 1.1));
   max-inline-size: 100%;
   block-size: var(--dc-h, 100vh);
@@ -273,6 +274,7 @@ body { overflow: hidden; }
    Rows never shrink below a width-based floor, so a wrong height can't
    flatten the glasses into lines (AC-21). */
 .dc-grid {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(calc(var(--u) * 26), 1fr));
@@ -330,7 +332,33 @@ body { overflow: hidden; }
   color: #fff;
   text-shadow: 0 0 calc(var(--u) * 0.7) var(--glow);
 }
-.dc-glass-svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; }
+.dc-glass-svg { position: relative; display: block; inline-size: 100%; block-size: 100%; overflow: visible; }
+/* A glass is its liquid (canvas, a little larger than the glass for the
+   stream and foam; glass.js CV) under its outline (SVG). */
+.dc-glass-box { position: relative; display: block; inline-size: 100%; block-size: 100%; }
+.dc-glass-wet {
+  position: absolute;
+  inset-inline-start: -14%;
+  inset-block-start: calc(-16% / 1.14);
+  inline-size: 128%;
+  block-size: calc(140% / 1.14);
+  pointer-events: none;
+}
+/* Light pools (AC-31): behind every control (z-index -1 inside .dc's own
+   stacking context), so never in the hit-test path of a swipe. */
+.dc-pool {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(calc(var(--pool-x, 0) * var(--u) * 4), calc(var(--pool-y, 0) * var(--u) * 1.5)) scale(0.8);
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.3, 1), opacity 170ms ease;
+}
+.dc-pool.is-from {
+  transition: none;
+  transform: translate(calc(var(--pool-x, 0) * var(--u) * -4), calc(var(--pool-y, 0) * var(--u) * -1.5)) scale(0.8);
+}
+.dc-pool.is-on { opacity: 1; transform: none; }
 
 /* ---- Price step (replaces the grid while open) */
 .dc-step {
@@ -361,10 +389,14 @@ body { overflow: hidden; }
   place-items: center;
 }
 .dc-step__glass { display: block; inline-size: 100%; block-size: 100%; }
-/* One ring of light ripples out from the glass on each log (AC-20c). */
+/* One ring of light ripples out along the bar from the foot of the glass on
+   each log (AC-20c). */
 .dc-ripple {
   position: absolute;
-  inset: 8%;
+  inset-inline: 2%;
+  inset-block-start: 94%;
+  aspect-ratio: 5 / 1;
+  translate: 0 -50%;
   border: 3px solid var(--hue);
   border-radius: 50%;
   opacity: 0;
@@ -560,6 +592,7 @@ body { overflow: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   .dc *, .dc *::before { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+  .dc .dc-pool { transform: none !important; transition: opacity 160ms ease !important; }
 }
 
 /* Orbitron's "~" reads as a minus sign, so the BAC value ("~0.05%") and the
@@ -574,7 +607,6 @@ body { overflow: hidden; }
    Home places. BEER's button holds its focused scale so focusing it at the
    hand-off moves nothing. Then Home's text and contours fade in from
    .is-veiled over --dc-reveal-ms (<= 0.5 s). */
-.dc.is-intro, .dc.is-revealing { isolation: isolate; }   /* the scene stays above the page's black */
 .dc-intro {
   position: absolute;
   inset: 0;
@@ -592,6 +624,7 @@ body { overflow: hidden; }
 .dc.is-revealing .dc-head,
 .dc.is-revealing .dc-foot,
 .dc.is-revealing .sl,
+.dc.is-revealing .dc-pool,
 .dc.is-revealing .dc-glass__label,
 .dc.is-revealing .dc-glass__count {
   transition: opacity var(--dc-reveal-ms, 450ms) ease;
@@ -603,6 +636,7 @@ body { overflow: hidden; }
 .dc.is-veiled .dc-head,
 .dc.is-veiled .dc-foot,
 .dc.is-veiled .sl,
+.dc.is-veiled .dc-pool,
 .dc.is-veiled .dc-glass__label,
 .dc.is-veiled .dc-glass__count { opacity: 0; }
 .dc.is-veiled .dc-btn {

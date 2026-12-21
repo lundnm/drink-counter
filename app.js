@@ -14,7 +14,7 @@
 // mount(root) scopes every lookup to its root element so the future modular
 // HUD can host this app as a module. Standalone, it mounts itself below.
 
-import { createGlass, wake } from './glass.js?v=6';
+import { createGlass, createPool, wake } from './glass.js?v=13';
 import { drawScene, glassPoses, lampLevel, LIVE_AT, REVEAL_MS, SKIP_MS, TIMES } from './intro.js?v=11';
 
 // Opening test switch (read only, never written): URL ?intro=off|<ms>
@@ -337,6 +337,43 @@ export function mount(root, { storagePrefix = APP } = {}) {
     root.querySelector(`[data-art="${type}"]`).append(g.el);
     gridArt[type] = g;
   }
+  // Light pools (AC-31): the focused glass throws its color on the bar. They
+  // sit in the grid but behind the buttons (z-index -1), and are never in the
+  // way of a control or a label.
+  const pools = {};
+  for (const type of TYPES) {
+    pools[type] = createPool(type, gridArt[type]);
+    el.grid.append(pools[type].el);
+  }
+  // Stand each pool under its glass, from the untransformed layout.
+  function placePools() {
+    for (const type of TYPES) {
+      const art = root.querySelector(`[data-art="${type}"]`);
+      const btn = art.closest('.dc-glass');
+      if (!art.offsetWidth) return;
+      // offsetParent of the art is its button, and of the button, the grid
+      const x = btn.offsetLeft + btn.clientLeft + art.offsetLeft + art.offsetWidth / 2;
+      const y = btn.offsetTop + btn.clientTop + art.offsetTop + art.offsetHeight * (109 / 114);
+      const w = art.offsetWidth * 1.62;
+      const s = pools[type].el.style;
+      s.width = `${w.toFixed(1)}px`; s.height = `${(w * 36 / 160).toFixed(1)}px`;
+      s.left = `${(x - w / 2).toFixed(1)}px`; s.top = `${(y - (w * 18) / 160).toFixed(1)}px`;
+    }
+    wake();
+  }
+  // Light the focused glass's pool. (dx, dy) is the direction of travel: the
+  // old pool slides off that way and the new one slides in behind it.
+  function lightPool(type, dx = 0, dy = 0) {
+    el.grid.style.setProperty('--pool-x', dx.toFixed(2));
+    el.grid.style.setProperty('--pool-y', dy.toFixed(2));
+    if (type && !pools[type].el.classList.contains('is-on')) {   // start from behind
+      const n = pools[type].el;
+      n.classList.add('is-from');
+      void n.offsetWidth;
+      n.classList.remove('is-from');
+    }
+    for (const t of TYPES) pools[t].set(t === type);
+  }
   let shownTotal = null;   // what TONIGHT last showed, for the odometer roll
 
   // ---------------------------------------------------------------- persistence
@@ -404,6 +441,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     const screen = SCREENS.includes(st.screen) ? st.screen : 'home';
     for (const s of screens) s.hidden = s.dataset.screen !== screen;
     render(screen);
+    if (screen === 'home' && !step) placePools();
     wake();
     if (moveFocus && !focusId(st.focus)) {
       if (screen === 'home' && step) focusPriceRow();
@@ -497,7 +535,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     for (const t of TYPES) {
       setText(root.querySelector(`[data-count="${t}"]`), String(byType[t]));
       const art = gridArt[t];
-      if (!art.el.dataset.animating) (byType[t] > 0 ? art.full() : art.empty());
+      if (!art.animating) (byType[t] > 0 ? art.full() : art.empty());
     }
     const last = lastDrink();
     if (last) {
@@ -691,7 +729,9 @@ export function mount(root, { storagePrefix = APP } = {}) {
     pourToken++;
     if (bigArt) bigArt.stop();
     renderHome();
+    placePools();
     if (d) focusId(`dc-log-${d.type}`);
+    if (d) gridArt[d.type].nudge(0, 1);   // set down on the bar: it settles
     if (note) setStatus(note);
   }
 
@@ -861,14 +901,22 @@ export function mount(root, { storagePrefix = APP } = {}) {
   // focus itself is the browser's.
   root.addEventListener('focusin', (e) => {
     const b = e.target.closest && e.target.closest('.dc-glass');
-    if (!b || !e.relatedTarget || !root.contains(e.relatedTarget)) return;
-    const a = e.relatedTarget.getBoundingClientRect();
-    const r = b.getBoundingClientRect();
-    const dx = (r.left + r.width / 2) - (a.left + a.width / 2);
-    const dy = (r.top + r.height / 2) - (a.top + a.height / 2);
-    const len = Math.hypot(dx, dy) || 1;
-    gridArt[b.dataset.type].nudge(dx / len, dy / len);
+    const from = e.relatedTarget && root.contains(e.relatedTarget) ? e.relatedTarget : null;
+    let dx = 0, dy = 0;
+    if (from) {
+      const a = from.getBoundingClientRect();
+      const r = e.target.getBoundingClientRect();
+      if (a.width && r.width) {
+        dx = (r.left + r.width / 2) - (a.left + a.width / 2);
+        dy = (r.top + r.height / 2) - (a.top + a.height / 2);
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len; dy /= len;
+      }
+    }
+    lightPool(b ? b.dataset.type : null, dx, dy);
+    if (b && from) gridArt[b.dataset.type].nudge(dx, dy);
   });
+  window.addEventListener('resize', () => requestAnimationFrame(placePools));
 
   // ---------------------------------------------------------------- time
   function refresh(retry = true) {
