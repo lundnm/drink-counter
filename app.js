@@ -15,7 +15,7 @@
 // HUD can host this app as a module. Standalone, it mounts itself below.
 
 import { createGlass, wake } from './glass.js?v=6';
-import { drawScene, glassPoses, lampLevel, LIVE_AT, REVEAL_MS, SKIP_MS, AUDIO_FADE_MS, TIMES } from './intro.js?v=9';
+import { drawScene, glassPoses, lampLevel, LIVE_AT, REVEAL_MS, SKIP_MS, AUDIO_FADE_MS, TIMES } from './intro.js?v=10';
 
 // Opening test switch (read only, never written): URL ?intro=off|silent|<ms>
 // or the storage key drink-counter:test-intro with the same values.
@@ -1068,7 +1068,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
         a.preload = 'auto';
         a.addEventListener('error', () => { root.dataset.audio = 'error'; });
         a.addEventListener('playing', () => { if (it.audio === a) root.dataset.audio = 'playing'; });
-        a.src = 'intro.ogg?v=9';
+        a.src = 'intro.ogg?v=10';
         it.audio = a;
         root.dataset.audio = 'starting';
         const p = a.play();
