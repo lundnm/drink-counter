@@ -15,6 +15,16 @@
 // HUD can host this app as a module. Standalone, it mounts itself below.
 
 import { createGlass, wake } from './glass.js?v=6';
+import { drawScene, glassPoses, lampLevel, LIVE_AT, REVEAL_MS, SKIP_MS, AUDIO_FADE_MS, TIMES } from './intro.js?v=9';
+
+// Opening test switch (read only, never written): URL ?intro=off|silent|<ms>
+// or the storage key drink-counter:test-intro with the same values.
+function readIntroOption(store) {
+  let v = null;
+  try { v = new URLSearchParams(location.search).get('intro'); } catch { /* no URL */ }
+  if (v == null) { const raw = store.readRaw('test-intro'); if (typeof raw === 'string') v = raw.replace(/^"|"$/g, ''); }
+  return v;
+}
 
 // Restart a one-shot CSS animation on a node.
 function replayClass(node, cls) {
@@ -882,6 +892,219 @@ export function mount(root, { storagePrefix = APP } = {}) {
     // Reloaded during a price step or check: the drink stays logged, unpriced;
     // drop the stale entries.
     if (st0 && st0.step) popEntries(st0.check ? 2 : 1);
+  }
+
+  // ---------------------------------------------------------------- opening (AC-25..AC-28)
+  // Plays on every fresh launch onto Home (r10.2). It reads one optional test
+  // switch and writes no storage at all. While it plays, Home is
+  // visibility:hidden (nothing focusable) except the four glass drawings,
+  // which the scene moves from the bar to their Home places. Any select or
+  // swipe skips it and does nothing else; Back is never touched.
+  const introOpt = readIntroOption(store);
+  if (cur.screen === 'home' && !(st0 && st0.step) && introOpt !== 'off') startIntro(introOpt);
+  else root.dataset.intro = 'off';
+
+  function startIntro(opt) {
+    const hold = opt != null && opt !== '' && Number.isFinite(Number(opt)) ? Math.max(0, Math.min(LIVE_AT - 1, Number(opt))) : null;
+    const silent = hold != null || opt === 'silent';
+    const canvas = document.createElement('canvas');
+    canvas.className = 'dc-intro';
+    canvas.setAttribute('aria-hidden', 'true');
+    root.prepend(canvas);
+    const ctx = canvas.getContext('2d');
+    const arts = {};
+    for (const t of TYPES) arts[t] = root.querySelector(`[data-art="${t}"]`);
+    const it = { state: 'playing', t0: performance.now(), hold, raf: 0, skipAt: 0, skipFrom: 0, from: null, home: null, W: 0, H: 0, S: 0, audio: null, timer: 0, swallow: new Set(), clickGuardUntil: 0 };
+    root.classList.add('is-intro', 'is-veiled');
+    if (root.contains(document.activeElement)) document.activeElement.blur();
+
+    // Home's resting pose for each glass, measured untransformed, relative
+    // to the app box. BEER rests focused (its button scale 1.03, its art
+    // lifted 3% and scaled 1.07), so focusing it at the hand-off moves nothing.
+    function layout() {
+      const box = root.getBoundingClientRect();
+      const dpr = Math.min(3, window.devicePixelRatio || 1);
+      it.W = box.width; it.H = box.height; it.S = Math.min(it.W, it.H);
+      canvas.width = Math.max(1, Math.round(it.W * dpr));
+      canvas.height = Math.max(1, Math.round(it.H * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const saved = TYPES.map((t) => arts[t].style.transform);
+      for (const t of TYPES) arts[t].style.transform = 'none';
+      it.home = {};
+      for (const t of TYPES) {
+        const r = arts[t].getBoundingClientRect();
+        const ps = t === 'beer' ? 1.03 : 1;
+        it.home[t] = { cx: r.left - box.left + r.width / 2, bottom: r.bottom - box.top, h: r.height || 1, ps, dy: t === 'beer' ? -0.03 * r.height : 0, s: t === 'beer' ? 1.07 : 1, o: t === 'beer' ? 1 : 0.8 };
+      }
+      TYPES.forEach((t, i) => { arts[t].style.transform = saved[i]; });
+    }
+    function pose(p) {
+      for (const t of TYPES) {
+        const h = it.home[t];
+        arts[t].style.transform = `translate(${(p[t].dx / h.ps).toFixed(2)}px, ${(p[t].dy / h.ps).toFixed(2)}px) scale(${p[t].s.toFixed(4)})`;
+        arts[t].style.opacity = p[t].o.toFixed(3);
+      }
+    }
+    const homePose = () => Object.fromEntries(TYPES.map((t) => [t, { dx: 0, dy: it.home[t].dy, s: it.home[t].s, o: it.home[t].o }]));
+    const nowT = () => (it.hold != null ? it.hold : performance.now() - it.t0);
+
+    function drawAt(t) {
+      drawScene(ctx, t, it.W, it.H, it.S);
+      pose(glassPoses(t, it.home, it.W, it.H, it.S));
+      root.dataset.introMs = String(Math.round(t));
+    }
+
+    function frame(now) {
+      it.raf = 0;
+      if (it.state === 'playing') {
+        const t = it.hold != null ? it.hold : now - it.t0;
+        if (t >= LIVE_AT) { goLive(REVEAL_MS); finishScene(); return; }
+        drawAt(t);
+        if (it.hold == null) it.raf = requestAnimationFrame(frame);
+      } else if (it.state === 'skipping') {
+        const q = Math.min(1, (now - it.skipAt) / SKIP_MS);
+        const e = q * q * (3 - 2 * q);
+        drawScene(ctx, it.skipFrom, it.W, it.H, it.S, 1 - e);
+        const hp = homePose();
+        const p = {};
+        for (const t of TYPES) p[t] = { dx: it.from[t].dx * (1 - e), dy: it.from[t].dy + (hp[t].dy - it.from[t].dy) * e, s: it.from[t].s + (hp[t].s - it.from[t].s) * e, o: it.from[t].o + (hp[t].o - it.from[t].o) * e };
+        pose(p);
+        if (q >= 1) finishScene();
+        else it.raf = requestAnimationFrame(frame);
+      }
+    }
+    const kick = () => { if (!it.raf && !document.hidden) it.raf = requestAnimationFrame(frame); };
+
+    // Home goes live: focus BEER, then its text, footer, status line and
+    // button contours fade in over `ms` (CSS transitions from .is-veiled).
+    function goLive(ms) {
+      fadeAudio(AUDIO_FADE_MS);
+      root.style.setProperty('--dc-reveal-ms', `${ms}ms`);
+      root.classList.add('is-revealing');
+      root.classList.remove('is-intro');
+      focusId('dc-log-beer');
+      void root.offsetWidth;
+      root.classList.remove('is-veiled');
+      clearTimeout(it.timer);
+      it.timer = setTimeout(() => { root.classList.remove('is-revealing'); if (it.state === 'revealing') done(); }, ms + 40);
+    }
+    // The room is gone: drop the canvas and the inline poses (the computed
+    // pose is already Home's own, so nothing moves).
+    function finishScene() {
+      if (it.raf) cancelAnimationFrame(it.raf);
+      it.raf = 0;
+      canvas.remove();
+      for (const t of TYPES) { arts[t].style.transform = ''; arts[t].style.opacity = ''; }
+      it.state = root.classList.contains('is-revealing') ? 'revealing' : 'done';
+      root.dataset.intro = it.state;
+      root.dataset.introMs = String(LIVE_AT);
+      if (it.state === 'done') done();
+    }
+    function done() {
+      it.state = 'done';
+      root.dataset.intro = 'done';
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keyup', onKey, true);
+      document.removeEventListener('visibilitychange', onHidden);
+      wake();
+    }
+
+    function skip() {
+      if (it.state !== 'playing') return;
+      const t = nowT();
+      it.from = glassPoses(t, it.home, it.W, it.H, it.S);
+      it.skipFrom = t;
+      it.skipAt = performance.now();
+      it.hold = null;
+      it.state = 'skipping';
+      root.dataset.intro = 'skipping';
+      it.clickGuardUntil = performance.now() + 450;
+      goLive(SKIP_MS);
+      kick();
+    }
+    // Hidden page: stop everything now; on return Home is simply there.
+    function onHidden() {
+      if (!document.hidden || it.state === 'done') return;
+      fadeAudio(0);
+      if (it.state === 'playing' || it.state === 'skipping') {
+        if (it.state === 'playing') goLive(0);
+        finishScene();
+      }
+      clearTimeout(it.timer);
+      root.classList.remove('is-revealing', 'is-veiled');
+      done();
+    }
+
+    // Any select or swipe while the scene plays only skips it. The key is
+    // consumed (no focus move, no click), and so is its keyup and any click
+    // it produces right after, so the skipping input never logs a drink.
+    const KEYS = new Set(['Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+    function onKey(e) {
+      if (!KEYS.has(e.key)) return;
+      if (e.type === 'keyup') {
+        if (it.swallow.delete(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); }
+        return;
+      }
+      if (it.state !== 'playing') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      it.swallow.add(e.key);
+      skip();
+    }
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', onKey, true);
+    root.addEventListener('click', (e) => {
+      if (it.state === 'playing' || performance.now() < it.clickGuardUntil) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+    document.addEventListener('visibilitychange', onHidden);
+
+    // Sound (AC-28): soft bar murmur and clinks, intro only. Blocked autoplay
+    // or a failed file is silent and quiet: no error text, nothing waits.
+    function startAudio() {
+      root.dataset.audio = 'off';
+      if (silent) return;
+      try {
+        const a = new Audio();
+        a.preload = 'auto';
+        a.addEventListener('error', () => { root.dataset.audio = 'error'; });
+        a.addEventListener('playing', () => { if (it.audio === a) root.dataset.audio = 'playing'; });
+        a.src = 'intro.ogg?v=9';
+        it.audio = a;
+        root.dataset.audio = 'starting';
+        const p = a.play();
+        if (p && typeof p.then === 'function') p.catch(() => { if (it.audio === a) { it.audio = null; root.dataset.audio = 'blocked'; } });
+      } catch { root.dataset.audio = 'blocked'; }
+    }
+    function fadeAudio(ms) {
+      const a = it.audio;
+      if (!a) return;
+      it.audio = null;
+      const stop = () => { try { a.pause(); } catch { /* ignore */ } root.dataset.audio = 'ended'; };
+      if (ms <= 0 || a.paused) { stop(); return; }
+      const v0 = a.volume;
+      const t0 = performance.now();
+      const iv = setInterval(() => {
+        const q = (performance.now() - t0) / ms;
+        if (q >= 1 || document.hidden) { clearInterval(iv); stop(); return; }
+        try { a.volume = Math.max(0, v0 * (1 - q)); } catch { /* iOS-style read-only volume */ }
+      }, 40);
+    }
+
+    layout();
+    for (const ev of ['resize', 'load']) window.addEventListener(ev, () => { if (it.state === 'playing') { layout(); if (it.hold != null) drawAt(it.hold); } });
+    try { document.fonts.ready.then(() => { if (it.state === 'playing') { layout(); if (it.hold != null) drawAt(it.hold); } }); } catch { /* optional */ }
+    root.dataset.intro = 'playing';
+    startAudio();
+    drawAt(nowT());
+    kick();
+
+    // Test hooks (BUILD_NOTES "Opening: test hooks"). Inert unless called.
+    window.dcIntro = {
+      state: () => ({ state: it.state, ms: it.state === 'playing' ? Math.round(nowT()) : LIVE_AT, held: it.hold != null, audio: root.dataset.audio, lamps: TIMES.LAMP_AT.map((_, k) => +lampLevel(k, nowT()).toFixed(2)) }),
+      seek(ms) { if (it.state !== 'playing') return null; fadeAudio(0); it.hold = Math.max(0, Math.min(LIVE_AT - 1, Number(ms) || 0)); drawAt(it.hold); return it.hold; },
+      play() { if (it.state !== 'playing') return null; if (it.hold != null) { it.t0 = performance.now() - it.hold; it.hold = null; } kick(); return true; },
+      skip() { skip(); return it.state; },
+    };
   }
 
   return { root };

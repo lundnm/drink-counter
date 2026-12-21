@@ -565,3 +565,49 @@ body { overflow: hidden; }
 /* Orbitron's "~" reads as a minus sign, so the BAC value ("~0.05%") and the
    tab use the sans, whose tilde is unmistakable. */
 #dc-bac, #dc-tab { font-family: var(--sans); }
+
+/* ---- r10 opening (AC-25..AC-27): the dive-bar scene.
+   The scene is a canvas BEHIND the page (z-index -1, no pointer events), so
+   it never covers a control, and app.js removes it when the scene ends.
+   While it plays, Home is visibility:hidden (nothing focusable or reachable)
+   except the four glass drawings, which app.js moves from the bar to their
+   Home places. BEER's button holds its focused scale so focusing it at the
+   hand-off moves nothing. Then Home's text and contours fade in from
+   .is-veiled over --dc-reveal-ms (<= 0.5 s). */
+.dc.is-intro, .dc.is-revealing { isolation: isolate; }   /* the scene stays above the page's black */
+.dc-intro {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+.dc.is-intro .dc-home,
+.dc.is-intro .sl { visibility: hidden; }
+.dc.is-intro .dc-glass__art { visibility: visible; }
+.dc.is-intro .dc-glass__art,
+.dc.is-revealing .dc-glass__art { transition: none; }
+.dc.is-intro .dc-glass[data-type="beer"] { transform: scale(1.03); transition: none; }
+.dc.is-revealing .dc-head,
+.dc.is-revealing .dc-foot,
+.dc.is-revealing .sl,
+.dc.is-revealing .dc-glass__label,
+.dc.is-revealing .dc-glass__count {
+  transition: opacity var(--dc-reveal-ms, 450ms) ease;
+}
+.dc.is-revealing .dc-btn {
+  transition: border-color var(--dc-reveal-ms, 450ms) ease, outline-color var(--dc-reveal-ms, 450ms) ease,
+    box-shadow var(--dc-reveal-ms, 450ms) ease, background-color var(--dc-reveal-ms, 450ms) ease, color var(--dc-reveal-ms, 450ms) ease;
+}
+.dc.is-veiled .dc-head,
+.dc.is-veiled .dc-foot,
+.dc.is-veiled .sl,
+.dc.is-veiled .dc-glass__label,
+.dc.is-veiled .dc-glass__count { opacity: 0; }
+.dc.is-veiled .dc-btn {
+  border-color: transparent;
+  outline-color: transparent;
+  box-shadow: none;
+  background-color: transparent;
+}

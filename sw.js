@@ -4,15 +4,17 @@
 // signal doesn't stall the launch. Only this app's files and caches.
 
 const PREFIX = 'drink-counter-';
-// v4 cache = app v3, "Neon Glassworks" (brief r7). Each version's activation
+// v8 cache = app v8 (brief r10.2: the dive-bar opening, intro.js + intro.ogg). Each version's activation
 // deletes the older drink-counter- caches, so no older app.js can be served
 // offline again. The worker never touches localStorage (AC-18).
-const CACHE = `${PREFIX}v7`;
+const CACHE = `${PREFIX}v8`;
 const SHELL = [
   './',
   './style.css',
   './app.js',
   './glass.js',
+  './intro.js',
+  './intro.ogg',
   './status-line.js',
   './status-line.css',
   './fonts/dc-sans.woff2',
