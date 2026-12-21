@@ -12,6 +12,8 @@ A neon drink tracker for **Meta Ray-Ban Display** glasses. One pinch logs a drin
 | Pinch / select | Log a drink, or press the focused button |
 | Back | Go back one screen, skip the price step, or leave the app from Home |
 
+- **Opening:** every launch plays a short, silent dive-bar scene (about 6 s) where the lamps over the bar flicker on one by one. Any pinch skips it, and it never logs a drink.
+
 - **Home:** four neon line-art glasses (Beer, Shot, Cocktail, Wine) with counts and tonight's total. Select a glass to log one, and it pours with live, sloshing liquid.
 - **Price step:** pick SINGLE, DOUBLE or TRIPLE, then the last price you paid for it, TYPE PRICE, or SKIP. Typed prices over $50 get a "did you mean?" check.
 - **Undo** removes the most recent drink whole.
@@ -33,6 +35,7 @@ Everything stays on the glasses (`localStorage`, key prefix `drink-counter:`). T
 | `index.html`, `style.css`, `app.js` | The app |
 | `sw.js` | Service worker, so the app works offline after one online launch |
 | `glass.js` | Neon glass art and liquid animation |
+| `intro.js` | The opening scene (canvas art, no sound) |
 | `fonts/` | Bundled fonts (Orbitron and Archivo subsets, OFL) |
 | `icon.svg`, `icon.png`, `favicon.png` | Icons |
 | `.well-known/meta-wearables-manifest.json` | Web App manifest for the glasses |
