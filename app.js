@@ -15,9 +15,9 @@
 // HUD can host this app as a module. Standalone, it mounts itself below.
 
 import { createGlass, wake } from './glass.js?v=6';
-import { drawScene, glassPoses, lampLevel, LIVE_AT, REVEAL_MS, SKIP_MS, AUDIO_FADE_MS, TIMES } from './intro.js?v=10';
+import { drawScene, glassPoses, lampLevel, LIVE_AT, REVEAL_MS, SKIP_MS, TIMES } from './intro.js?v=11';
 
-// Opening test switch (read only, never written): URL ?intro=off|silent|<ms>
+// Opening test switch (read only, never written): URL ?intro=off|<ms>
 // or the storage key drink-counter:test-intro with the same values.
 function readIntroOption(store) {
   let v = null;
@@ -906,7 +906,6 @@ export function mount(root, { storagePrefix = APP } = {}) {
 
   function startIntro(opt) {
     const hold = opt != null && opt !== '' && Number.isFinite(Number(opt)) ? Math.max(0, Math.min(LIVE_AT - 1, Number(opt))) : null;
-    const silent = hold != null || opt === 'silent';
     const canvas = document.createElement('canvas');
     canvas.className = 'dc-intro';
     canvas.setAttribute('aria-hidden', 'true');
@@ -914,7 +913,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     const ctx = canvas.getContext('2d');
     const arts = {};
     for (const t of TYPES) arts[t] = root.querySelector(`[data-art="${t}"]`);
-    const it = { state: 'playing', t0: performance.now(), hold, raf: 0, skipAt: 0, skipFrom: 0, from: null, home: null, W: 0, H: 0, S: 0, audio: null, timer: 0, swallow: new Set(), clickGuardUntil: 0 };
+    const it = { state: 'playing', t0: performance.now(), hold, raf: 0, skipAt: 0, skipFrom: 0, from: null, home: null, W: 0, H: 0, S: 0, timer: 0, swallow: new Set(), clickGuardUntil: 0 };
     root.classList.add('is-intro', 'is-veiled');
     if (root.contains(document.activeElement)) document.activeElement.blur();
 
@@ -978,7 +977,6 @@ export function mount(root, { storagePrefix = APP } = {}) {
     // Home goes live: focus BEER, then its text, footer, status line and
     // button contours fade in over `ms` (CSS transitions from .is-veiled).
     function goLive(ms) {
-      fadeAudio(AUDIO_FADE_MS);
       root.style.setProperty('--dc-reveal-ms', `${ms}ms`);
       root.classList.add('is-revealing');
       root.classList.remove('is-intro');
@@ -1025,7 +1023,6 @@ export function mount(root, { storagePrefix = APP } = {}) {
     // Hidden page: stop everything now; on return Home is simply there.
     function onHidden() {
       if (!document.hidden || it.state === 'done') return;
-      fadeAudio(0);
       if (it.state === 'playing' || it.state === 'skipping') {
         if (it.state === 'playing') goLive(0);
         finishScene();
@@ -1058,50 +1055,17 @@ export function mount(root, { storagePrefix = APP } = {}) {
     }, true);
     document.addEventListener('visibilitychange', onHidden);
 
-    // Sound (AC-28): soft bar murmur and clinks, intro only. Blocked autoplay
-    // or a failed file is silent and quiet: no error text, nothing waits.
-    function startAudio() {
-      root.dataset.audio = 'off';
-      if (silent) return;
-      try {
-        const a = new Audio();
-        a.preload = 'auto';
-        a.addEventListener('error', () => { root.dataset.audio = 'error'; });
-        a.addEventListener('playing', () => { if (it.audio === a) root.dataset.audio = 'playing'; });
-        a.src = 'intro.ogg?v=10';
-        it.audio = a;
-        root.dataset.audio = 'starting';
-        const p = a.play();
-        if (p && typeof p.then === 'function') p.catch(() => { if (it.audio === a) { it.audio = null; root.dataset.audio = 'blocked'; } });
-      } catch { root.dataset.audio = 'blocked'; }
-    }
-    function fadeAudio(ms) {
-      const a = it.audio;
-      if (!a) return;
-      it.audio = null;
-      const stop = () => { try { a.pause(); } catch { /* ignore */ } root.dataset.audio = 'ended'; };
-      if (ms <= 0 || a.paused) { stop(); return; }
-      const v0 = a.volume;
-      const t0 = performance.now();
-      const iv = setInterval(() => {
-        const q = (performance.now() - t0) / ms;
-        if (q >= 1 || document.hidden) { clearInterval(iv); stop(); return; }
-        try { a.volume = Math.max(0, v0 * (1 - q)); } catch { /* iOS-style read-only volume */ }
-      }, 40);
-    }
-
     layout();
     for (const ev of ['resize', 'load']) window.addEventListener(ev, () => { if (it.state === 'playing') { layout(); if (it.hold != null) drawAt(it.hold); } });
     try { document.fonts.ready.then(() => { if (it.state === 'playing') { layout(); if (it.hold != null) drawAt(it.hold); } }); } catch { /* optional */ }
     root.dataset.intro = 'playing';
-    startAudio();
     drawAt(nowT());
     kick();
 
     // Test hooks (BUILD_NOTES "Opening: test hooks"). Inert unless called.
     window.dcIntro = {
-      state: () => ({ state: it.state, ms: it.state === 'playing' ? Math.round(nowT()) : LIVE_AT, held: it.hold != null, audio: root.dataset.audio, lamps: TIMES.LAMP_AT.map((_, k) => +lampLevel(k, nowT()).toFixed(2)) }),
-      seek(ms) { if (it.state !== 'playing') return null; fadeAudio(0); it.hold = Math.max(0, Math.min(LIVE_AT - 1, Number(ms) || 0)); drawAt(it.hold); return it.hold; },
+      state: () => ({ state: it.state, ms: it.state === 'playing' ? Math.round(nowT()) : LIVE_AT, held: it.hold != null, lamps: TIMES.LAMP_AT.map((_, k) => +lampLevel(k, nowT()).toFixed(2)) }),
+      seek(ms) { if (it.state !== 'playing') return null; it.hold = Math.max(0, Math.min(LIVE_AT - 1, Number(ms) || 0)); drawAt(it.hold); return it.hold; },
       play() { if (it.state !== 'playing') return null; if (it.hold != null) { it.t0 = performance.now() - it.hold; it.hold = null; } kick(); return true; },
       skip() { skip(); return it.state; },
     };

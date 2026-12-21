@@ -1,4 +1,4 @@
-// Drink Counter opening (brief r10.2, AC-25 to AC-28): a dark dive bar,
+// Drink Counter opening (brief r10.4, AC-25 to AC-27; silent): a dark dive bar,
 // lit at first only by a football game on the TV; four stained-glass lamps
 // flicker on one by one, left to right, and each warms the wood bar, the
 // back-shelf bottles and the taps below it. When the room glows, Home's own
@@ -10,7 +10,7 @@
 //   1.0 – 4.5 s  LAMPS CATCH lamp k flickers from 1.0 + 0.9k s for 0.8 s,
 //                            then holds (one lamp mid-flicker at a time).
 //   4.5 – 5.5 s  THE GLOW    everything lit; the glasses appear on the bar
-//                            (4.7 – 5.1 s; the main clink is at 5.0 s).
+//                            (4.7 – 5.1 s).
 //   5.5 – 6.3 s  INTO HOME   the room dims away, the glasses glide to Home.
 //   6.3 – 6.75 s REVEAL      Home is live (focus on BEER); its text, footer
 //                            and status line fade in.
@@ -29,7 +29,6 @@ export const INTRO_MS = 6750;
 export const LIVE_AT = 6300;            // Home becomes live (focus, input)
 export const REVEAL_MS = 450;           // Home text fade (AC-26c: <= 0.5 s)
 export const SKIP_MS = 380;             // skip dissolve (AC-27b: <= 0.5 s)
-export const AUDIO_FADE_MS = 400;       // AC-28a: <= ~0.5 s
 const LAMP_AT = [1000, 1900, 2800, 3700];
 const LAMP_X = [330, 510, 690, 870];
 const GLASS_IN = [4700, 5100];          // glasses fade in on the bar
