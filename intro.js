@@ -1,48 +1,48 @@
-// Drink Counter opening (brief r10.4, AC-25 to AC-27; silent): a dark dive bar,
-// lit at first only by a football game on the TV; four stained-glass lamps
-// flicker on one by one, left to right, and each warms the wood bar, the
-// back-shelf bottles and the taps below it. When the room glows, Home's own
-// neon glasses stand on the bar top in the lamplight; the bar fades back to
-// black while they glide into the Home grid, and Home's text fades in.
+// Drink Counter opening (brief r12, AC-25 to AC-27 and AC-33 to AC-36;
+// silent, no words): a neighbourhood bar painted like a cel. The TV glows
+// alone, three graphic strips cut in and open out into the room, four
+// stained-glass lamps catch one by one and each reveals a painted part of the
+// bar, then the room falls dark and Home's own four glasses glide into Home.
 //
-//   0.0 – 1.0 s  LIGHTS OFF  TV glows (green field, yard lines, players);
-//                            the room is barely-there outlines.
-//   1.0 – 4.5 s  LAMPS CATCH lamp k flickers from 1.0 + 0.9k s for 0.8 s,
-//                            then holds (one lamp mid-flicker at a time).
-//   4.5 – 5.5 s  THE GLOW    everything lit; the glasses appear on the bar
-//                            (4.7 – 5.1 s).
-//   5.5 – 6.3 s  INTO HOME   the room dims away, the glasses glide to Home.
-//   6.3 – 6.75 s REVEAL      Home is live (focus on BEER); its text, footer
-//                            and status line fade in.
+//   0.0 - 1.45 s  STRIPS     TV alone (0.3 s); three strips slide in; they
+//                            open out into the dark bar (1.1 - 1.45 s).
+//   1.45 - 4.7 s  LAMPS      lamp k flickers for 0.8 s, then holds.
+//   4.7 - 5.4 s   THE STILL  everything lit, the glasses stand on the bar.
+//   5.4 - 6.3 s   INTO HOME  the lamps go out near to far, the TV collapses,
+//                            the glasses glide to Home.
+//   6.3 - 6.75 s  REVEAL     Home is live; its text fades in.
 //
-// The scene is a pure function of t (ms) so tests can seek to any moment.
-// Drawn on a canvas BEHIND the page in a 1000-unit square centred on the
-// view; widths are in CSS px (U = units per px), so line art stays >= 2 px.
-// Composited with 'lighter' (adds like light on glass); no shadowBlur, no
-// images; the biggest lit areas are low-alpha radial gradients.
+// The room is painted artwork (intro/*.webp, original, made for this app): a
+// back, a middle and a front layer, each in five light states (TV only, then
+// one more lamp each time). Crossfading state k into k+1 IS lamp k coming on,
+// so every light and shadow shape was painted, not faked with glows. Plain 2D
+// canvas only: no WebGL, no filters, no shadowBlur, no gradients.
+// On top, drawn in code at 12 drawings a second: the football game, the hard
+// light cones, the smoke, the patron's head and a little film grain. The
+// camera push and the glasses' glide run at the display's full rate.
 //
-// The glasses are NOT drawn here: they are Home's own SVG glasses (glass.js),
-// moved with a CSS transform while the rest of Home is visibility:hidden.
-// So the hand-off is the same pixels by construction (AC-26d).
+// Once the art is loaded a frame is a pure function of t (ms), drawn at once,
+// so tests can seek anywhere. Coordinates are a 1000-unit square that covers
+// the view. The glasses are NOT drawn here: they are Home's own SVG glasses
+// (glass.js), moved with a CSS transform while the rest of Home is hidden, so
+// the hand-off is the same pixels by construction (AC-26d).
 
 export const INTRO_MS = 6750;
 export const LIVE_AT = 6300;            // Home becomes live (focus, input)
 export const REVEAL_MS = 450;           // Home text fade (AC-26c: <= 0.5 s)
 export const SKIP_MS = 380;             // skip dissolve (AC-27b: <= 0.5 s)
-const LAMP_AT = [1000, 1900, 2800, 3700];
-const LAMP_X = [330, 510, 690, 870];
-const GLASS_IN = [4700, 5100];          // glasses fade in on the bar
+export const ART_WAIT_MS = 2500;        // no art by then: go straight to Home
+const LAMP_AT = [1450, 2260, 3070, 3880];   // far lamp first, near lamp last
+const GLASS_IN = [4700, 5000];          // glasses fade in on the bar
 const GLIDE = [5500, 6300];             // glasses glide to Home
-const DIM = [5400, 6300];               // the room fades to black
-
-// Where each glass stands on the bar (scene units): its foot centre, right
-// under a lamp. Beer and cocktail go to Home's left column, shot and wine to
-// the right, so the glide paths never cross.
-const ON_BAR = { beer: 330, cocktail: 510, shot: 690, wine: 870 };
-const BAR_FOOT_Y = 614;
-const BAR_GLASS_H = 122;                // glass height on the bar, units
+const DIM = [5400, 6080];               // the room goes dark, lamp by lamp
+const LAMP_OFF = (k) => 5400 + (3 - k) * 130;
+const STRIP_IN = [300, 500, 700];
+const OPEN = [1080, 1480];              // the strips open out into the room
 
 const TAU = Math.PI * 2;
+const DRAW = 1000 / 12;                 // one held drawing, ms
+const HALF_DRAW = DRAW / 2;
 const cl = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const seg = (t, a, b) => cl((t - a) / (b - a));
 const ease = (p) => (p < 0.5 ? 4 * p * p * p : 1 - ((-2 * p + 2) ** 3) / 2);
@@ -54,19 +54,61 @@ function hash(a, b = 0) {
   h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
 }
-const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a < 0 ? 0 : a > 1 ? 1 : +a.toFixed(3)})`;
 
-// Warm palette; the TV green and the stained-glass panes are the accents.
-const HONEY = [255, 206, 128];
-const AMBER = [255, 168, 72];
-const WOOD = [222, 138, 64];
-const WOOD_HI = [255, 196, 124];
-const WARM_W = [255, 236, 204];
-const BULB = [255, 246, 226];
-const CHROME = [255, 226, 192];
-const TV_FRAME = [176, 214, 255];
-const FIELD = [70, 210, 100];
-const PANES = [[255, 160, 50], [235, 60, 70], [70, 220, 120], [80, 130, 255], [255, 205, 90], [200, 90, 255]];
+// ------------------------------------------------------------ the painting
+// Pixel boxes of each layer inside the 800 x 800 painting (1 px = 1.25 units).
+const PX = 1.25;
+const BOX = { back: [0, 0, 800, 800], mid: [178, 0, 622, 800], fore: [573, 241, 227, 333] };
+const HEAD = { x: 222, y: 392, w: 52, h: 42, px: 234, py: 432 };   // patron's head and its neck pivot
+const VP = [242, 538];                  // where the bar's lines meet
+const TVQ = [[39.3, 356], [210.9, 361], [212.9, 481.7], [44.1, 485.1]];
+const SMOKE_AT = [412, 593];
+// Where each glass stands (its foot) and how tall it is, in the painting's
+// perspective. Ordered so that no two glide paths cross.
+const ON_BAR = {
+  wine: [738, 782, 156], shot: [640, 726, 104], cocktail: [556, 684, 92], beer: [478, 648, 74],
+};
+const NEON = { beer: '#ffb23e', shot: '#5cf1ff', cocktail: '#ff5ad9', wine: '#c792ff' };
+const BODY = {                          // flat bodies in the glasses' own 100 x 114 box
+  beer: [-30, 8, 30, 8, 22, 97, -22, 97], shot: [-21, 48, 21, 48, 15, 95, -15, 95], cocktail: [-39, 15, 39, 15, 0, 58],
+  wine: [-21, 11, 21, 11, 23, 30, 20, 45, 11, 56, 0, 60, -11, 56, -20, 45, -23, 30],
+};
+// Light cones: lamp rim to counter, projected (flat x,y lists).
+const CONES = [
+  [301,580,326,469,341,467,366,466,386,467,418,574,408,576,378,579,338,581,304,581],
+  [325,599,361,441,373,438,390,436,438,436,445,438,490,590,480,594,452,597,425,599,367,602,337,601,327,600],
+  [362,628,413,399,432,392,458,389,498,388,521,390,533,394,602,617,586,624,558,628,518,632,473,634,410,635,371,632],
+  [424,679,494,333,509,324,529,318,570,312,629,311,652,314,670,321,788,665,766,679,720,689,652,695,576,698,506,696,455,690,429,683],
+];
+
+// Loads the art. `first` resolves when the opening beat can be drawn; later
+// light states may still be on their way, and drawing then uses the nearest
+// one that is there. free() lets every bitmap go.
+export function loadArt(onMore) {
+  const A = { img: {}, mix: {}, count: 0, dead: false };
+  const get = async (name) => {
+    const r = await fetch(new URL(`./intro/${name}.webp?v=12`, import.meta.url));
+    if (!r.ok) throw new Error(name);
+    const b = await r.blob();
+    let im;
+    if (self.createImageBitmap) im = await createImageBitmap(b);
+    else {
+      im = new Image(); im.src = URL.createObjectURL(b);
+      try { await im.decode(); } finally { URL.revokeObjectURL(im.src); }
+    }
+    if (A.dead) { if (im.close) im.close(); return; }
+    A.img[name] = im;
+    A.count++;
+  };
+  const state = (k) => Promise.all([`back${k}`, `mid${k}`, `fore${k}`].map(get));
+  A.first = Promise.all([state(0), get('strips'), get('head')]);
+  A.all = A.first.then(async () => {
+    for (let k = 1; k < 5 && !A.dead; k++) { await state(k); if (!A.dead && onMore) onMore(); }
+  });
+  A.all.catch(() => {});
+  A.free = () => { A.dead = true; for (const n in A.img) if (A.img[n].close) A.img[n].close(); for (const n in A.mix) A.mix[n].c.width = 1; A.img = {}; A.mix = {}; };
+  return A;
+}
 
 // ------------------------------------------------------------ lamps
 // Each lamp's ignition: two uneven flickers, a dip, then it catches and
@@ -95,318 +137,341 @@ export function lampLevel(k, t) {
   return 1;
 }
 
-// How warm the light is at scene x (0..1): each lit lamp adds a broad
-// falloff around it.
-function warmAt(x, L) {
-  let w = 0;
-  for (let k = 0; k < 4; k++) if (L[k] > 0) w += L[k] * Math.exp(-((x - LAMP_X[k]) ** 2) / (2 * 190 * 190));
-  return w > 1 ? 1 : w;
+// Lamp k's level as drawn: held for a twelfth of a second, counted from its
+// own first spark so every flicker lands on a drawing, and out again at the end.
+function lampDrawn(k, t) {
+  const d = t - LAMP_AT[k];
+  if (d <= 0) return 0;
+  const on = Math.min(1, lampLevel(k, LAMP_AT[k] + Math.floor(d / DRAW) * DRAW) / 0.97);
+  return on * (1 - seg(Math.ceil(t / HALF_DRAW) * HALF_DRAW, LAMP_OFF(k), LAMP_OFF(k) + 130));
 }
 
-// ------------------------------------------------------------ fixed sets
-function makeBottles(row) {
-  const out = [];
-  const base = row === 0 ? 300 : 430;
-  let x = row === 0 ? 70 : 290;
-  let i = 0;
-  while (x < 935) {
-    const kind = Math.floor(hash(i, 11 + row) * 5);
-    const H = (row === 0 ? 78 : 74) + hash(i, 13 + row) * 34 - (kind === 2 ? 22 : 0);
-    const w = [26, 38, 44, 24, 32][kind];
-    if (x + w > 945) break;
-    const tint = [AMBER, HONEY, [160, 225, 120], WARM_W, [235, 120, 80]][Math.floor(hash(i, 17 + row) * 5)];
-    out.push({ x: x + w / 2, base, H, w, kind, tint, lvl: 0.3 + hash(i, 19 + row) * 0.4 });
-    x += w + 10 + hash(i, 23 + row) * 14;
-    i++;
-  }
-  return out;
-}
-const BOTTLES = [...makeBottles(0), ...makeBottles(1)];
-
-// Two teams of small players on the TV, running a play that restarts.
-// Each side: a line at the scrimmage plus a few players behind it.
-const PLAYERS = Array.from({ length: 14 }, (_, i) => ({
-  team: i < 7 ? 0 : 1,
-  x: 0.42 + (i < 7 ? -1 : 1) * ((i % 7) < 4 ? 0.035 : 0.1 + hash(i, 35) * 0.12),
-  y: (i % 7) < 4 ? 0.3 + (i % 7) * 0.13 : 0.2 + hash(i, 32) * 0.6,
-  vx: 0.05 + hash(i, 33) * 0.05,
-  vy: (hash(i, 34) - 0.5) * 0.05,
-}));
-
-// ------------------------------------------------------------ helpers
-function glow(ctx, U, w, col, a, halo = 3) {
-  if (a <= 0.004) return;
-  ctx.lineWidth = w * U * halo; ctx.strokeStyle = rgba(col, a * 0.14); ctx.stroke();
-  ctx.lineWidth = w * U * 1.7; ctx.strokeStyle = rgba(col, a * 0.38); ctx.stroke();
-  ctx.lineWidth = w * U; ctx.strokeStyle = rgba(col, a); ctx.stroke();
-}
-// A horizontal line whose brightness follows the lamps along x.
-function warmLine(ctx, U, L, x0, x1, y, col, base, gain, w = 2, wave = 0, phase = 0) {
-  const g = ctx.createLinearGradient(x0, 0, x1, 0);
-  for (let i = 0; i <= 10; i++) {
-    const x = x0 + ((x1 - x0) * i) / 10;
-    g.addColorStop(i / 10, rgba(col, base + gain * warmAt(x, L)));
-  }
-  ctx.beginPath();
-  if (wave) {
-    for (let x = x0; x <= x1 + 0.1; x += 25) {
-      const yy = y + wave * Math.sin(x * 0.011 + phase) + wave * 0.5 * Math.sin(x * 0.031 + phase * 2.3);
-      if (x === x0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
-    }
-  } else { ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = g;
-  const ga = ctx.globalAlpha;
-  ctx.globalAlpha = ga * 0.16; ctx.lineWidth = w * U * 3.2; ctx.stroke();
-  ctx.globalAlpha = ga; ctx.lineWidth = w * U; ctx.stroke();
-}
-function radial(ctx, x, y, r, col, a, sx = 1, sy = 1) {
-  if (a <= 0.003) return;
+// ------------------------------------------------------------ camera
+// One slow push toward the far end of the bar. Near layers move more.
+const push = (t) => { const p = seg(t, 900, 5600); return p * (1.55 - 0.55 * p); };
+const DEPTH = { back: 0.035, mid: 0.075, fore: 0.17 };
+const zoomOf = (layer, t) => 1 + DEPTH[layer] * push(t);
+function enter(ctx, layer, t) {
+  const z = zoomOf(layer, t);
   ctx.save();
-  ctx.translate(x, y); ctx.scale(sx, sy);
-  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
-  g.addColorStop(0, rgba(col, a));
-  g.addColorStop(0.4, rgba(col, a * 0.4));
-  g.addColorStop(1, rgba(col, 0));
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+  ctx.translate(VP[0], VP[1]); ctx.scale(z, z); ctx.translate(-VP[0], -VP[1]);
+}
+
+function nearest(A, layer, k) {
+  while (k >= 0) { const im = A.img[layer + k]; if (im) return im; k--; }
+  return null;
+}
+// One layer at the current light: the last state that is fully on, then the
+// next one(s) at the level of the lamp that makes the difference. A mix of
+// states is painted once per held level and reused until the level changes,
+// so a frame normally costs one image per layer.
+function paint(c, A, name, L, j) {
+  const [, , w, h] = BOX[name];
+  for (let k = j; k <= 4; k++) {
+    const a = k === j ? 1 : L[k - 1];
+    if (a <= 0) break;
+    const im = nearest(A, name, k);
+    if (im) { c.globalAlpha = a; c.drawImage(im, 0, 0, w, h); }
+  }
+  c.globalAlpha = 1;
+}
+function layer(ctx, A, name, L, t) {
+  const [x, y, w, h] = BOX[name];
+  let j = 0;
+  while (j < 4 && L[j] >= 1) j++;
+  let src = nearest(A, name, j);
+  const mixed = j < 4 && L.slice(j).some((v) => v > 0);
+  if (mixed) {
+    const m = A.mix[name] || (A.mix[name] = { key: '', c: Object.assign(document.createElement('canvas'), { width: w, height: h }) });
+    const key = `${A.count}:${L.map((v) => v.toFixed(3)).join()}`;
+    if (m.key !== key) {
+      m.key = key;
+      const c = m.c.getContext('2d');
+      c.clearRect(0, 0, w, h);
+      paint(c, A, name, L, j);
+    }
+    src = m.c;
+  }
+  if (!src) return;
+  enter(ctx, name, t);
+  ctx.drawImage(src, x * PX, y * PX, w * PX, h * PX);
   ctx.restore();
 }
 
-// ------------------------------------------------------------ scene parts
-function drawTV(ctx, U, t) {
-  const on = smooth(seg(t, 0, 450));
-  if (on <= 0) return;
-  const x0 = 46, y0 = 64, w = 192, h = 108;
-  const sx0 = x0 + 7, sy0 = y0 + 7, sw = w - 14, sh = h - 14;
-  const live = on * (0.93 + 0.07 * Math.sin(t * 0.013) * Math.sin(t * 0.0047));
-  // spill: the only cool light in the room
-  radial(ctx, x0 + w / 2, y0 + h / 2, 230, [120, 200, 170], 0.07 * live);
-  // mount and frame
-  ctx.beginPath(); ctx.moveTo(x0 + w / 2, 0); ctx.lineTo(x0 + w / 2, y0);
-  glow(ctx, U, 2, TV_FRAME, 0.16 * on, 2);
-  ctx.beginPath(); ctx.roundRect(x0, y0, w, h, 6);
-  glow(ctx, U, 2, TV_FRAME, 0.55 * on);
-  // the field
+// ------------------------------------------------------------ the football game
+// A generic night game: teal field in mown bands, cream yard lines, cream and
+// brick players who run in held drawings. Laid onto the TV glass as one affine.
+const TVW = 172, TVH = 124;
+const MEN = Array.from({ length: 12 }, (_, i) => {
+  const a = i < 6, r = i % 6, line = r < 4;
+  return { a, x: 86 + (a ? -1 : 1) * (line ? 8 : 26 + r * 4), y: line ? 52 + r * 15 : 46 + hash(i, 5) * 56, vx: (a ? 11 : -5) + hash(i, 6) * 7, vy: (hash(i, 7) - 0.5) * 13, ph: hash(i, 8) * 4 };
+}).sort((p, q) => p.y - q.y);
+function man(ctx, m, n, pt) {
+  const x = m.x + m.vx * pt, y = m.y + m.vy * pt, s = 0.72 + y / 260, dir = m.vx > 0 ? 1 : -1;
+  const step = pt > 0 ? [-1, -0.2, 1, 0.2][(n + Math.floor(m.ph)) % 4] : 0.5;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s * dir, s);
+  ctx.fillStyle = 'rgb(3,30,32)'; ctx.beginPath(); ctx.ellipse(1, 0.5, 6, 1.6, 0, 0, TAU); ctx.fill();
+  ctx.strokeStyle = m.a ? 'rgb(214,186,138)' : 'rgb(62,16,10)'; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(3.4 * step, 0); ctx.moveTo(0, -6); ctx.lineTo(-3.4 * step, step > 0 ? -1.4 : 0); ctx.stroke();
+  ctx.fillStyle = m.a ? 'rgb(250,228,182)' : 'rgb(176,54,34)';
+  ctx.beginPath(); ctx.moveTo(-2.6, -5.4); ctx.lineTo(2.2, -5.4); ctx.lineTo(4.6, -12); ctx.lineTo(-2.2, -13); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = m.a ? 'rgb(176,54,34)' : 'rgb(214,150,58)';
+  ctx.beginPath(); ctx.arc(2.6, -14.2, 2.7, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+function game(ctx, t, on) {
+  const n = Math.floor(t / DRAW), tt = n * DRAW;
+  const [p0, p1, , p3] = TVQ;
   ctx.save();
-  ctx.beginPath(); ctx.rect(sx0, sy0, sw, sh); ctx.clip();
-  const g = ctx.createLinearGradient(0, sy0, 0, sy0 + sh);
-  g.addColorStop(0, rgba(FIELD, 0.13 * live)); g.addColorStop(1, rgba(FIELD, 0.27 * live));
-  ctx.fillStyle = g; ctx.fillRect(sx0, sy0, sw, sh);
-  // yard lines, slanted like a broadcast angle; the camera pans slowly
-  const pan = (t * 0.011) % 32;
-  ctx.lineWidth = 2 * U; ctx.strokeStyle = rgba([235, 255, 235], 0.5 * live);
-  ctx.beginPath();
-  for (let x = sx0 - 40 - pan; x < sx0 + sw + 40; x += 32) { ctx.moveTo(x + 20, sy0); ctx.lineTo(x - 6, sy0 + sh); }
-  ctx.stroke();
-  // players: a play that runs for 2.6 s, then lines up again
-  const pt = (t % 2600) / 1000;
-  for (const p of PLAYERS) {
-    const px = sx0 + sw * (p.x + p.vx * pt * (p.team ? 0.9 : 1.1)) - pan * 0.4;
-    const py = sy0 + sh * (p.y + p.vy * pt);
-    ctx.beginPath(); ctx.arc(px, py, 2.4 * U, 0, TAU);
-    ctx.fillStyle = p.team ? rgba([255, 255, 255], 0.9 * live) : rgba([255, 96, 80], 0.95 * live);
+  ctx.beginPath(); TVQ.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.clip();
+  ctx.transform((p1[0] - p0[0]) / TVW, (p1[1] - p0[1]) / TVW, (p3[0] - p0[0]) / TVH, (p3[1] - p0[1]) / TVH, p0[0], p0[1]);
+  ctx.fillStyle = '#000'; ctx.fillRect(-2, -2, TVW + 4, TVH + 4);
+  if (on < 1) {                         // an old tube: a line that opens, or closes to a line
+    const h = Math.max(1.6, TVH * smooth(seg(on, 0.25, 1))), w = TVW * smooth(seg(on, 0, 0.3));
+    ctx.beginPath(); ctx.rect((TVW - w) / 2, (TVH - h) / 2, w, h); ctx.clip();
+  }
+  const pan = tt * 0.006;
+  // stands: two flat bands and a scatter of crowd
+  ctx.fillStyle = 'rgb(5,34,38)'; ctx.fillRect(0, 0, TVW, 34);
+  ctx.fillStyle = 'rgb(3,20,23)'; ctx.fillRect(0, 0, TVW, 12);
+  for (let i = 0; i < 46; i++) {
+    ctx.fillStyle = ['rgb(120,84,50)', 'rgb(96,30,20)', 'rgb(20,84,86)'][i % 3];
+    ctx.fillRect((hash(i, 21) * 190 - pan * 0.5 + 190) % 190 - 8, 14 + hash(i, 22) * 15 + ((n >> 1) + i) % 2, 2, 2);
+  }
+  ctx.fillStyle = 'rgb(214,186,138)'; ctx.fillRect(0, 33, TVW, 1.6);
+  // the field, seen from high on one side
+  const X = (yard, y) => 86 + (yard - pan) * (0.62 + (y - 34) / 150);
+  for (let i = -6; i < 9; i++) {
+    const a = i * 24, b = a + 24;
+    ctx.fillStyle = i & 1 ? 'rgb(14,92,90)' : 'rgb(19,112,104)';
+    ctx.beginPath(); ctx.moveTo(X(a, 34), 34.6); ctx.lineTo(X(b, 34), 34.6); ctx.lineTo(X(b, TVH), TVH); ctx.lineTo(X(a, TVH), TVH); ctx.fill();
+    ctx.fillStyle = 'rgb(214,196,150)';
+    ctx.beginPath(); ctx.moveTo(X(a, 34) - 0.6, 34.6); ctx.lineTo(X(a, 34) + 0.6, 34.6); ctx.lineTo(X(a, TVH) + 1.1, TVH); ctx.lineTo(X(a, TVH) - 1.1, TVH); ctx.fill();
+  }
+  // the play: set, snap, run, and line up again
+  const c = tt % 2900, pt = c < 420 ? 0 : (c - 420) / 1000;
+  for (const m of MEN) man(ctx, m, n, pt);
+  if (pt > 0.5 && pt < 1.6) {           // a pass, in a high arc
+    const q = (pt - 0.5) / 1.1;
+    ctx.save(); ctx.translate(mix(60, 128, q), 58 - 42 * Math.sin(q * Math.PI)); ctx.rotate(mix(-0.6, 0.6, q));
+    ctx.fillStyle = 'rgb(255,214,140)'; ctx.beginPath(); ctx.ellipse(0, 0, 3.4, 1.9, 0, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  // one hard slant of glare on the glass
+  ctx.fillStyle = 'rgba(120,200,190,0.10)';
+  ctx.beginPath(); ctx.moveTo(118, 0); ctx.lineTo(150, 0); ctx.lineTo(96, TVH); ctx.lineTo(64, TVH); ctx.fill();
+  ctx.restore();
+}
+
+// ------------------------------------------------------------ smoke
+// A ribbon that twists as it climbs: where it turns over, the tone changes.
+// Redrawn from scratch for every held drawing, so its shape keeps changing.
+function ribbon(ctx, x, y, rise, t, light, dark, spread = 1) {
+  const n = Math.floor(t / DRAW), N = 40, P = [];
+  for (let i = 0; i <= N; i++) {
+    const h = i / N, up = h * rise;
+    const amp = (3 + 40 * h ** 1.25) * spread;
+    const cx = x + amp * Math.sin(5.2 * h - n * 0.26 + 0.8) + amp * 0.42 * Math.sin(11.5 * h - n * 0.41) - 18 * h * h * spread;
+    const tw = Math.cos(6.6 * h - n * 0.17 + 0.5);
+    P.push([cx, y - up, (1.6 + 21 * h ** 0.8 * spread) * tw * (h > 0.72 ? 1 - ((h - 0.72) / 0.28) ** 1.6 : 1)]);
+  }
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = side > 0 ? light : dark;
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      const a = P[i], b = P[i + 1];
+      if ((a[2] + b[2]) * side <= 0) continue;
+      const wa = Math.max(0.9, Math.abs(a[2])), wb = Math.max(0.9, Math.abs(b[2]));
+      ctx.moveTo(a[0] - wa, a[1] + 0.3); ctx.lineTo(b[0] - wb * 1.0, b[1] - 0.3); ctx.lineTo(b[0] + wb * 0.72, b[1] - 0.3); ctx.lineTo(a[0] + wa * 0.72, a[1] + 0.3); ctx.closePath();
+    }
     ctx.fill();
   }
-  ctx.restore();
 }
-
-// One pane of the bell-shaped shade between meridians f0..f1 (-1..1) and
-// heights y0..y1, inset so dark "lead" lines show between the panes.
-function shadePath(ctx, cx, f0, f1, y0, y1) {
-  const hw = (y) => 22 + 58 * ((y - 72) / 80) ** 0.72;
-  const ins = 3.2;
-  ctx.beginPath();
-  const n = 5;
-  for (let i = 0; i <= n; i++) { const y = mix(y0 + ins, y1 - ins, i / n); const x = cx + f0 * hw(y) + ins; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
-  for (let i = n; i >= 0; i--) { const y = mix(y0 + ins, y1 - ins, i / n); ctx.lineTo(cx + f1 * hw(y) - ins, y); }
+function conePath(ctx, k) {
+  const c = CONES[k];
+  ctx.moveTo(c[0], c[1]);
+  for (let i = 2; i < c.length; i += 2) ctx.lineTo(c[i], c[i + 1]);
   ctx.closePath();
 }
 
-function drawLamp(ctx, U, k, L) {
-  const cx = LAMP_X[k];
-  const on = L[k];
-  const filament = on < 0.6 ? [255, 186, 112] : BULB;
-  // cord and crown
-  ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, 66);
-  glow(ctx, U, 2, WARM_W, 0.1 + 0.22 * on, 2);
-  ctx.beginPath(); ctx.roundRect(cx - 12, 64, 24, 9, 3);
-  glow(ctx, U, 2, HONEY, 0.12 + 0.4 * on, 2);
-  // stained-glass panes: two bands of six, colours offset per lamp
-  const rows = [[72, 110], [110, 152]];
-  for (let r = 0; r < 2; r++) {
-    for (let c = 0; c < 6; c++) {
-      const col = PANES[(c * 2 + r * 3 + k) % PANES.length];
-      shadePath(ctx, cx, -1 + c / 3, -1 + (c + 1) / 3, rows[r][0], rows[r][1]);
-      ctx.fillStyle = rgba(col, 0.03 + 0.3 * on);
-      ctx.fill();
-      ctx.lineWidth = 2 * U; ctx.strokeStyle = rgba(col, 0.1 + 0.62 * on); ctx.stroke();
-    }
-  }
-  // fringe of small jewels along the rim
-  for (let i = 0; i < 9; i++) {
-    ctx.beginPath(); ctx.arc(cx - 70 + i * 17.5, 161, 4.2, 0, TAU);
-    ctx.fillStyle = rgba(PANES[(i + k) % PANES.length], 0.06 + 0.55 * on); ctx.fill();
-  }
-  // rim edge
-  ctx.beginPath(); ctx.moveTo(cx - 80, 152); ctx.quadraticCurveTo(cx, 158, cx + 80, 152);
-  glow(ctx, U, 2, HONEY, 0.08 + 0.6 * on, 2.4);
-  if (on <= 0.01) return;
-  // bulb: a small hot core with a tight halo
-  radial(ctx, cx, 162, 80, HONEY, 0.34 * on);
-  radial(ctx, cx, 158, 16, filament, 0.95 * on, 1.3, 0.75);
-  // a soft cone of lamplight, a warm wash on the back wall and a pool of
-  // light on the bar top
+// ------------------------------------------------------------ the room
+function drawRoom(ctx, A, t, L, tvOn) {
+  layer(ctx, A, 'back', L, t);
+  enter(ctx, 'back', t); game(ctx, t, tvOn); ctx.restore();
+
+  // the patron: a slow look down, up at the game, and back to the glass
+  const n = Math.floor(t / DRAW) * DRAW;
+  const nod = 0.05 * Math.sin(n * 0.0011) - 0.13 * smooth(seg(n, 2350, 2800)) + 0.2 * smooth(seg(n, 3900, 4350)) - 0.1 * smooth(seg(n, 4900, 5300));
+  layer(ctx, A, 'mid', L, t);
+  enter(ctx, 'mid', t);
   ctx.save();
-  ctx.beginPath(); ctx.moveTo(cx - 70, 160); ctx.lineTo(cx + 70, 160); ctx.lineTo(cx + 150, 610); ctx.lineTo(cx - 150, 610); ctx.closePath();
-  const cone = ctx.createLinearGradient(0, 160, 0, 610);
-  cone.addColorStop(0, rgba(HONEY, 0.075 * on)); cone.addColorStop(0.7, rgba(AMBER, 0.03 * on)); cone.addColorStop(1, rgba(AMBER, 0.05 * on));
-  ctx.fillStyle = cone; ctx.fill();
+  ctx.translate(HEAD.px * PX, HEAD.py * PX); ctx.rotate(nod); ctx.translate(-HEAD.px * PX, -HEAD.py * PX);
+  for (let k = 0, a = 1; k <= 4 && a > 0; k++, a = L[k - 1]) {
+    ctx.globalAlpha = a;
+    ctx.drawImage(A.img.head, k * HEAD.w, 0, HEAD.w, HEAD.h, HEAD.x * PX, HEAD.y * PX, HEAD.w * PX, HEAD.h * PX);
+  }
   ctx.restore();
-  radial(ctx, cx, 300, 240, AMBER, 0.05 * on, 1, 0.9);
-  radial(ctx, cx, 608, 190, HONEY, 0.42 * on, 1, 0.15);
-  radial(ctx, cx, 608, 60, WARM_W, 0.3 * on, 1, 0.2);
-}
+  ctx.restore();
 
-function bottlePath(ctx, b) {
-  const { x, base, H, w, kind } = b;
-  const hw = w / 2;
-  const nw = [4.5, 6, 5, 5, 5.5][kind];
-  const body = H * [0.55, 0.66, 0.5, 0.72, 0.6][kind];
-  const shoulder = H * [0.2, 0.08, 0.22, 0.1, 0.14][kind];
-  const top = base - H;
-  const sy = base - body;
-  ctx.beginPath();
-  ctx.moveTo(x - hw, base);
-  if (kind === 2) ctx.bezierCurveTo(x - hw - 4, base - body * 0.5, x - hw, sy, x - hw * 0.7, sy);
-  else ctx.lineTo(x - hw, sy);
-  ctx.quadraticCurveTo(x - hw, sy - shoulder, x - nw, sy - shoulder);
-  ctx.lineTo(x - nw, top + 6);
-  ctx.lineTo(x - nw - 1.5, top + 6); ctx.lineTo(x - nw - 1.5, top); ctx.lineTo(x + nw + 1.5, top); ctx.lineTo(x + nw + 1.5, top + 6);
-  ctx.lineTo(x + nw, top + 6);
-  ctx.lineTo(x + nw, sy - shoulder);
-  ctx.quadraticCurveTo(x + hw, sy - shoulder, x + (kind === 2 ? hw * 0.7 : hw), sy);
-  if (kind === 2) ctx.bezierCurveTo(x + hw, sy, x + hw + 4, base - body * 0.5, x + hw, base);
-  else ctx.lineTo(x + hw, base);
-  ctx.closePath();
-  return { sy, body };
-}
-
-function drawShelf(ctx, U, L, tv) {
-  for (const y of [300, 430]) {
-    warmLine(ctx, U, L, 52, 948, y, WOOD_HI, 0.07, 0.6, 2);
-    warmLine(ctx, U, L, 52, 948, y + 9, WOOD, 0.04, 0.32, 2);
-  }
-  for (const b of BOTTLES) {
-    const w = warmAt(b.x, L);
-    // the TV faintly edges the nearest bottles before any lamp is on
-    const tvl = b.base === 300 && b.x < 380 ? tv * 0.24 * (1 - b.x / 380) : 0;
-    const { sy, body } = bottlePath(ctx, b);
-    glow(ctx, U, 2, tvl > w * 0.5 ? [190, 240, 210] : b.tint, 0.08 + 0.55 * w + tvl, 2.6);
-    // a whisper of liquid inside, and a specular glint that catches the lamps
-    if (w > 0.02) {
-      ctx.beginPath(); ctx.moveTo(b.x - b.w / 2 + 4, b.base - body * b.lvl); ctx.lineTo(b.x + b.w / 2 - 4, b.base - body * b.lvl);
-      ctx.lineWidth = 2 * U; ctx.strokeStyle = rgba(b.tint, 0.35 * w); ctx.stroke();
-    }
-    ctx.beginPath(); ctx.moveTo(b.x - b.w / 2 + 5.5, sy + 6); ctx.lineTo(b.x - b.w / 2 + 5.5, sy + body * 0.55);
-    glow(ctx, U, 2, WARM_W, 0.05 + 0.85 * w + tvl * 0.8, 2.4);
-  }
-}
-
-function drawTaps(ctx, U, L) {
-  const w = 0.12 + 0.75 * warmAt(170, L);
-  // drip tray, tower post and manifold
-  ctx.beginPath(); ctx.roundRect(108, 576, 124, 10, 3); glow(ctx, U, 2, CHROME, w * 0.6, 2);
-  ctx.beginPath(); ctx.moveTo(162, 586); ctx.lineTo(162, 530); ctx.moveTo(178, 586); ctx.lineTo(178, 530);
-  glow(ctx, U, 2, CHROME, w * 0.7, 2);
-  ctx.beginPath(); ctx.roundRect(106, 518, 128, 13, 6); glow(ctx, U, 2, CHROME, w, 2.4);
-  // three generic handles (no labels) and their spouts
-  const handles = [[130, [235, 80, 60], 0], [170, HONEY, 1], [210, [255, 235, 210], 2]];
-  for (const [x, col, kind] of handles) {
-    ctx.beginPath(); ctx.moveTo(x, 531); ctx.quadraticCurveTo(x + 7, 540, x + 4, 554);
-    glow(ctx, U, 2, CHROME, w * 0.8, 2);
-    ctx.beginPath();
-    if (kind === 0) { ctx.moveTo(x - 4, 518); ctx.lineTo(x - 7, 462); ctx.lineTo(x + 7, 462); ctx.lineTo(x + 4, 518); ctx.closePath(); }
-    else if (kind === 1) { ctx.moveTo(x - 3.5, 518); ctx.lineTo(x - 3.5, 486); ctx.moveTo(x + 3.5, 518); ctx.lineTo(x + 3.5, 486); ctx.moveTo(x + 10, 476); ctx.arc(x, 476, 10, 0, TAU); }
-    else { ctx.roundRect(x - 6, 470, 12, 48, 5); }
-    glow(ctx, U, 2, col, w * 0.95, 2.6);
-    ctx.beginPath(); ctx.moveTo(x - 2, 474); ctx.lineTo(x - 2, 500);
-    ctx.lineWidth = 2 * U; ctx.strokeStyle = rgba(WARM_W, w * 0.7); ctx.stroke();
-  }
-}
-
-function drawBar(ctx, U, L) {
-  // bar top: back edge, grain across the top, bullnose front edge
-  warmLine(ctx, U, L, 0, 1000, 588, WOOD_HI, 0.08, 0.7, 2);
-  for (const [y, ph] of [[598, 0.3], [607, 2.1], [617, 4.2]]) warmLine(ctx, U, L, 10, 990, y, WOOD, 0.03, 0.32, 2, 1.6, ph);
-  warmLine(ctx, U, L, 0, 1000, 629, WOOD_HI, 0.1, 0.85, 2.4);
-  warmLine(ctx, U, L, 0, 1000, 643, WOOD, 0.05, 0.4, 2);
-  // front panel: stiles, raised panels with grain, a brass foot rail
-  for (let i = 0; i <= 5; i++) {
-    const x = i * 200;
-    ctx.beginPath(); ctx.moveTo(x, 650); ctx.lineTo(x, 1000);
-    glow(ctx, U, 2, WOOD, 0.05 + 0.3 * warmAt(x, L), 2);
-    if (i < 5) {
-      const pa = 0.04 + 0.3 * warmAt(x + 100, L);
-      ctx.beginPath(); ctx.roundRect(x + 30, 690, 140, 170, 6);
-      glow(ctx, U, 2, WOOD, pa, 2);
-      for (const [gy, ph] of [[735, i], [790, i + 2.5]]) {
-        ctx.beginPath();
-        for (let gx = x + 44; gx <= x + 156; gx += 14) {
-          const yy = gy + 2.2 * Math.sin(gx * 0.05 + ph) + 1.2 * Math.sin(gx * 0.13 + ph * 1.7);
-          if (gx === x + 44) ctx.moveTo(gx, yy); else ctx.lineTo(gx, yy);
-        }
-        ctx.lineWidth = 2 * U; ctx.strokeStyle = rgba(WOOD, pa * 0.6); ctx.stroke();
-      }
-    }
-  }
-  warmLine(ctx, U, L, 0, 1000, 918, [255, 200, 120], 0.05, 0.55, 2.4);
-  warmLine(ctx, U, L, 0, 1000, 930, [255, 200, 120], 0.03, 0.3, 2);
-  for (const x of [100, 500, 900]) {
-    ctx.beginPath(); ctx.moveTo(x, 918); ctx.lineTo(x - 18, 890);
-    glow(ctx, U, 2, [255, 200, 120], 0.04 + 0.4 * warmAt(x, L), 2);
-  }
-}
-
-/** Draw the room at time t (ms) on a context in CSS px (DPR applied). The
- *  view is W×H; the scene is a square of side S centred in it. `alpha`
- *  scales the whole frame (the skip dissolve). */
-export function drawScene(ctx, t, W, H, S, alpha = 1) {
-  const k = S / 1000, U = 1 / k;
-  const a = alpha * (1 - smooth(seg(t, DIM[0], DIM[1])));
-  ctx.clearRect(0, 0, W, H);
-  if (a <= 0.003) return;
-  ctx.save();
-  ctx.translate((W - S) / 2, (H - S) / 2);
-  ctx.scale(k, k);
+  enter(ctx, 'mid', t);
+  const ga = ctx.globalAlpha;
+  // lamplight in the smoky air: one flat, hard-edged tone per cone
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = a * (0.25 + 0.75 * smooth(seg(t, 0, 600)));
-  const L = LAMP_X.map((_, i) => lampLevel(i, t));
-  const tv = smooth(seg(t, 0, 450));
-  drawBar(ctx, U, L);
-  drawShelf(ctx, U, L, tv);
-  drawTaps(ctx, U, L);
-  ctx.globalAlpha = a;
-  drawTV(ctx, U, t);
-  for (let i = 0; i < 4; i++) drawLamp(ctx, U, i, L);
+  for (let k = 0; k < 4; k++) {
+    if (L[k] <= 0) continue;
+    ctx.globalAlpha = ga * L[k];
+    ctx.fillStyle = ['rgb(34,17,5)', 'rgb(34,18,6)', 'rgb(27,14,5)', 'rgb(20,10,3)'][k];
+    ctx.beginPath(); conePath(ctx, k); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  // the smoke: barely there in the dark, bright where it crosses a cone
+  const lit = Math.max(L[0], L[1]);
+  ctx.globalAlpha = ga * tvOn;
+  ribbon(ctx, SMOKE_AT[0], SMOKE_AT[1], 330, t, lit > 0.5 ? 'rgba(150,96,52,0.34)' : 'rgba(40,112,112,0.5)', lit > 0.5 ? 'rgba(92,46,26,0.36)' : 'rgba(12,56,60,0.5)');
+  if (L[0] > 0.05) {
+    ctx.save();
+    ctx.beginPath(); for (let k = 0; k < 3; k++) if (L[k] > 0.05) conePath(ctx, k); ctx.clip();
+    ctx.globalAlpha = ga * lit;
+    ribbon(ctx, SMOKE_AT[0], SMOKE_AT[1], 330, t, 'rgba(250,228,182,0.72)', 'rgba(196,122,54,0.62)');
+    ctx.restore();
+  }
+  // the glasses' feet: a contact shadow and a short flat reflection
+  const g = smooth(seg(t, GLASS_IN[0], GLASS_IN[1])) * (1 - seg(t, GLIDE[0], GLIDE[0] + 160));
+  if (g > 0) {
+    for (const type in ON_BAR) {
+      const [x, y, h] = ON_BAR[type];
+      ctx.globalAlpha = ga * g * 0.55; ctx.fillStyle = '#000';
+      ctx.beginPath(); ctx.ellipse(x + h * 0.03, y + h * 0.015, h * 0.36, h * 0.085, 0.06, 0, TAU); ctx.fill();
+      // a dark glass body, so the neon line reads against the lit wood
+      const u = h / 114, B = BODY[type];
+      ctx.globalAlpha = ga * g * 0.5;
+      ctx.beginPath(); for (let i = 0; i < B.length; i += 2) ctx.lineTo(x + B[i] * u, y - (114 - B[i + 1]) * u); ctx.fill();
+      ctx.globalAlpha = ga * g * 0.5; ctx.strokeStyle = NEON[type]; ctx.lineWidth = Math.max(1.6, h * 0.022);
+      ctx.beginPath(); ctx.ellipse(x, y + h * 0.02, h * 0.3, h * 0.066, 0.06, 0.15, Math.PI - 0.15); ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = ga;
   ctx.restore();
+  layer(ctx, A, 'fore', L, t);
+}
+
+// ------------------------------------------------------------ the strips
+// Three slanted bands of flat colour, each a close-up: bottles, tap handles,
+// a cigarette burning by a glass. They leave the TV clear at the left.
+const TILT = -12 * Math.PI / 180;
+const BANDS = [{ y: -332, from: 1 }, { y: 12, from: -1 }, { y: 214, from: 1 }];
+const HALF = 75, ART_W = 1130, ART_H = 184;
+// Each strip parts along its middle, like a shutter, and the room is behind it.
+// (Even at first, because that is where the light changes; then a rush.)
+const parted = (t) => HALF * seg(t, OPEN[0], OPEN[0] + 290) + 385 * seg(t, OPEN[0] + 250, OPEN[1]) ** 2;
+function drawStrips(ctx, A, t, F) {
+  const im = A.img.strips;
+  if (!im || t >= OPEN[1]) return;
+  const ga = ctx.globalAlpha, part = parted(t);
+  ctx.save();
+  ctx.translate(F.cx, F.cy); ctx.rotate(TILT);
+  BANDS.forEach((b, i) => {
+    const p = seg(t, STRIP_IN[i], STRIP_IN[i] + 260);
+    if (p <= 0) return;
+    const off = b.from * 1160 * (1 - p) ** 3;
+    ctx.save();
+    ctx.beginPath();
+    if (part <= 0) ctx.rect(-575 + off, b.y - HALF, 1150, HALF * 2);
+    else if (part < HALF) { ctx.rect(-575, b.y - HALF, 1150, HALF - part); ctx.rect(-575, b.y + part, 1150, HALF - part); }
+    ctx.clip();
+    // the picture lags the band a little, then keeps drifting inside it
+    const drift = b.from * (0.012 * (t - STRIP_IN[i]) - 10) + off * 0.8;
+    ctx.drawImage(im, 0, i * 130 + 0.5, 800, 129, -ART_W / 2 + drift, b.y - ART_H / 2, ART_W, ART_H);
+    ctx.restore();
+  });
+  ctx.restore();
+  // smoke off the cigarette, climbing out of its strip into the dark
+  const s = smooth(seg(t, STRIP_IN[2] + 200, STRIP_IN[2] + 420)) * (1 - seg(t, OPEN[0], OPEN[0] + 160));
+  if (s > 0) {
+    const bx = (528 / 800 - 0.5) * ART_W + 0.012 * (t - STRIP_IN[2]) - 10, by = BANDS[2].y + (84 / 130 - 0.5) * ART_H;
+    const c = Math.cos(TILT), sn = Math.sin(TILT);
+    ctx.globalAlpha = ga * s;
+    ribbon(ctx, F.cx + bx * c - by * sn, F.cy + bx * sn + by * c, 300 * s, t + 700, 'rgba(250,228,182,0.85)', 'rgba(188,116,52,0.85)', 0.8);
+    ctx.globalAlpha = ga;
+  }
+}
+
+// Sparse film grain: a few dim specks per held drawing, gone before Home.
+function grain(ctx, t) {
+  const a = 1 - seg(t, 4900, 5350);
+  if (a <= 0) return;
+  const n = Math.floor(t / DRAW);
+  ctx.fillStyle = `rgba(250,228,182,${(0.2 * a).toFixed(3)})`;
+  for (let i = 0; i < 26; i++) {
+    const s = 1.4 + hash(n, i + 200) * 1.4;
+    ctx.fillRect(hash(n, i) * 1000, hash(n, i + 90) * 1000, s, s);
+  }
+}
+
+// The painting covers the view. On the glasses (square) it is all in frame; on
+// a phone the camera starts on the TV and pans along the bar to the glasses.
+function framing(W, H, t) {
+  const S = Math.max(W, H), p = smooth(seg(t, 1500, 4700));
+  const at = (len, a, b) => { const half = (500 * len) / S; return Math.min(1000 - half, Math.max(half, mix(a, b, p))); };
+  const cx = at(W, 230, 610), cy = at(H, 440, 610), k = S / 1000;
+  return { k, cx, cy, ox: W / 2 - cx * k, oy: H / 2 - cy * k };
+}
+
+/** Draw the opening at time t (ms) on a context in CSS px (DPR applied). The
+ *  painting is a square that covers the W x H view. `alpha` scales the whole
+ *  frame (the skip dissolve); `A` is loadArt()'s result. */
+export function drawScene(ctx, t, W, H, A, alpha = 1) {
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  if (alpha <= 0.003 || t >= DIM[1] || !A || !A.img.back0) return;
+  const F = framing(W, H, t);
+  const L = [0, 1, 2, 3].map((i) => lampDrawn(i, t));
+  const tvOn = Math.min(seg(t, 0, 230), 1 - seg(t, 5860, 6060));
+  ctx.save();
+  ctx.translate(F.ox, F.oy);
+  ctx.scale(F.k, F.k);
+  const open = seg(t, OPEN[0], OPEN[1]);
+  if (open < 1) {
+    // before the room opens: the TV alone in the dark
+    ctx.save();
+    ctx.beginPath(); ctx.rect(20, 335, 220, 175); ctx.clip();
+    layer(ctx, A, 'back', L, t);
+    enter(ctx, 'back', t); game(ctx, t, tvOn); ctx.restore();
+    ctx.restore();
+  }
+  if (open > 0) {
+    ctx.save();
+    if (open < 1) {
+      ctx.translate(F.cx, F.cy); ctx.rotate(TILT);
+      ctx.beginPath(); for (const b of BANDS) { const h = parted(t); ctx.rect(-900, b.y - h, 1800, h * 2); } ctx.clip();
+      ctx.rotate(-TILT); ctx.translate(-F.cx, -F.cy);
+    }
+    drawRoom(ctx, A, t, L, tvOn);
+    ctx.restore();
+  }
+  drawStrips(ctx, A, t, F);
+  grain(ctx, t);
+  ctx.restore();
+  // the last of the TV's light on the room, and the skip dissolve
+  const shade = 1 - alpha * smooth(seg(t, 0, 160)) * (1 - seg(t, 5920, DIM[1]));
+  if (shade > 0) { ctx.globalAlpha = shade; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
 }
 
 /** Each glass's pose at time t relative to its untransformed Home box: an
  *  offset in px, a scale (about the foot centre) and an opacity. `home` maps
  *  type -> {cx, bottom, h} (px) and its resting pose {dy, s, o}. */
-export function glassPoses(t, home, W, H, S) {
-  const k = S / 1000;
-  const ox = (W - S) / 2, oy = (H - S) / 2;
+export function glassPoses(t, home, W, H) {
+  const { k, ox, oy } = framing(W, H, t);
+  const z = zoomOf('mid', t);           // they stand on the bar, so they move with it
   const g = ease(seg(t, GLIDE[0], GLIDE[1]));
   const fade = smooth(seg(t, GLASS_IN[0], GLASS_IN[1]));
   const out = {};
   for (const type in home) {
-    const h = home[type];
+    const h = home[type], [bx, by, bh] = ON_BAR[type];
     out[type] = {
-      dx: mix(ox + ON_BAR[type] * k - h.cx, 0, g),
-      dy: mix(oy + BAR_FOOT_Y * k - h.bottom, h.dy, g),
-      s: mix((BAR_GLASS_H * k) / h.h, h.s, g),
+      dx: mix(ox + (VP[0] + (bx - VP[0]) * z) * k - h.cx, 0, g),
+      dy: mix(oy + (VP[1] + (by - VP[1]) * z) * k - h.bottom, h.dy, g),
+      s: mix((bh * z * k) / h.h, h.s, g),
       o: fade * mix(1, h.o, g),
     };
   }

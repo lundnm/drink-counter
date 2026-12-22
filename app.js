@@ -15,7 +15,7 @@
 // HUD can host this app as a module. Standalone, it mounts itself below.
 
 import { createGlass, createPool, wake } from './glass.js?v=13';
-import { drawScene, glassPoses, lampLevel, LIVE_AT, REVEAL_MS, SKIP_MS, TIMES } from './intro.js?v=11';
+import { ART_WAIT_MS, drawScene, glassPoses, lampLevel, LIVE_AT, loadArt, REVEAL_MS, SKIP_MS, TIMES } from './intro.js?v=12';
 
 // Opening test switch (read only, never written): URL ?intro=off|<ms>
 // or the storage key drink-counter:test-intro with the same values.
@@ -958,10 +958,10 @@ export function mount(root, { storagePrefix = APP } = {}) {
     canvas.className = 'dc-intro';
     canvas.setAttribute('aria-hidden', 'true');
     root.prepend(canvas);
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     const arts = {};
     for (const t of TYPES) arts[t] = root.querySelector(`[data-art="${t}"]`);
-    const it = { state: 'playing', t0: performance.now(), hold, raf: 0, skipAt: 0, skipFrom: 0, from: null, home: null, W: 0, H: 0, S: 0, timer: 0, swallow: new Set(), clickGuardUntil: 0 };
+    const it = { state: 'playing', t0: performance.now(), hold, raf: 0, skipAt: 0, skipFrom: 0, from: null, home: null, W: 0, H: 0, timer: 0, ready: false, wait: 0, swallow: new Set(), clickGuardUntil: 0 };
     root.classList.add('is-intro', 'is-veiled');
     if (root.contains(document.activeElement)) document.activeElement.blur();
 
@@ -970,8 +970,9 @@ export function mount(root, { storagePrefix = APP } = {}) {
     // lifted 3% and scaled 1.07), so focusing it at the hand-off moves nothing.
     function layout() {
       const box = root.getBoundingClientRect();
-      const dpr = Math.min(3, window.devicePixelRatio || 1);
-      it.W = box.width; it.H = box.height; it.S = Math.min(it.W, it.H);
+      it.W = box.width; it.H = box.height;
+      // The painting is 800 px across, so more than ~1000 px only costs time.
+      const dpr = Math.min(3, window.devicePixelRatio || 1, Math.max(1, 1000 / Math.max(it.W, it.H, 1)));
       canvas.width = Math.max(1, Math.round(it.W * dpr));
       canvas.height = Math.max(1, Math.round(it.H * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -993,25 +994,26 @@ export function mount(root, { storagePrefix = APP } = {}) {
       }
     }
     const homePose = () => Object.fromEntries(TYPES.map((t) => [t, { dx: 0, dy: it.home[t].dy, s: it.home[t].s, o: it.home[t].o }]));
-    const nowT = () => (it.hold != null ? it.hold : performance.now() - it.t0);
+    // The clock starts when the first artwork is decoded.
+    const nowT = () => (it.hold != null ? it.hold : it.ready ? performance.now() - it.t0 : 0);
 
     function drawAt(t) {
-      drawScene(ctx, t, it.W, it.H, it.S);
-      pose(glassPoses(t, it.home, it.W, it.H, it.S));
+      drawScene(ctx, t, it.W, it.H, art);
+      pose(glassPoses(t, it.home, it.W, it.H));
       root.dataset.introMs = String(Math.round(t));
     }
 
     function frame(now) {
       it.raf = 0;
       if (it.state === 'playing') {
-        const t = it.hold != null ? it.hold : now - it.t0;
+        const t = it.hold != null ? it.hold : it.ready ? Math.max(0, now - it.t0) : 0;
         if (t >= LIVE_AT) { goLive(REVEAL_MS); finishScene(); return; }
         drawAt(t);
-        if (it.hold == null) it.raf = requestAnimationFrame(frame);
+        if (it.hold == null && it.ready) it.raf = requestAnimationFrame(frame);
       } else if (it.state === 'skipping') {
         const q = Math.min(1, (now - it.skipAt) / SKIP_MS);
         const e = q * q * (3 - 2 * q);
-        drawScene(ctx, it.skipFrom, it.W, it.H, it.S, 1 - e);
+        drawScene(ctx, it.skipFrom, it.W, it.H, art, 1 - e);
         const hp = homePose();
         const p = {};
         for (const t of TYPES) p[t] = { dx: it.from[t].dx * (1 - e), dy: it.from[t].dy + (hp[t].dy - it.from[t].dy) * e, s: it.from[t].s + (hp[t].s - it.from[t].s) * e, o: it.from[t].o + (hp[t].o - it.from[t].o) * e };
@@ -1039,7 +1041,10 @@ export function mount(root, { storagePrefix = APP } = {}) {
     function finishScene() {
       if (it.raf) cancelAnimationFrame(it.raf);
       it.raf = 0;
+      clearTimeout(it.wait);
       canvas.remove();
+      canvas.width = canvas.height = 1;
+      art.free();
       for (const t of TYPES) { arts[t].style.transform = ''; arts[t].style.opacity = ''; }
       it.state = root.classList.contains('is-revealing') ? 'revealing' : 'done';
       root.dataset.intro = it.state;
@@ -1058,8 +1063,9 @@ export function mount(root, { storagePrefix = APP } = {}) {
     function skip() {
       if (it.state !== 'playing') return;
       const t = nowT();
-      it.from = glassPoses(t, it.home, it.W, it.H, it.S);
+      it.from = glassPoses(t, it.home, it.W, it.H);
       it.skipFrom = t;
+      clearTimeout(it.wait);
       it.skipAt = performance.now();
       it.hold = null;
       it.state = 'skipping';
@@ -1107,14 +1113,26 @@ export function mount(root, { storagePrefix = APP } = {}) {
     for (const ev of ['resize', 'load']) window.addEventListener(ev, () => { if (it.state === 'playing') { layout(); if (it.hold != null) drawAt(it.hold); } });
     try { document.fonts.ready.then(() => { if (it.state === 'playing') { layout(); if (it.hold != null) drawAt(it.hold); } }); } catch { /* optional */ }
     root.dataset.intro = 'playing';
+    const redraw = () => { if (it.state === 'playing' && it.hold != null) drawAt(it.hold); };
+    const art = loadArt(redraw);
+    art.first.then(() => {
+      if (it.state !== 'playing') return;
+      clearTimeout(it.wait);
+      it.ready = true;
+      it.t0 = performance.now();
+      redraw();
+      kick();
+    }, () => skip());
+    // No artwork (a dead signal before the first offline save): don't wait on
+    // a black screen, dissolve straight into Home.
+    if (it.hold == null) it.wait = setTimeout(skip, ART_WAIT_MS);
     drawAt(nowT());
-    kick();
 
     // Test hooks (BUILD_NOTES "Opening: test hooks"). Inert unless called.
     window.dcIntro = {
       state: () => ({ state: it.state, ms: it.state === 'playing' ? Math.round(nowT()) : LIVE_AT, held: it.hold != null, lamps: TIMES.LAMP_AT.map((_, k) => +lampLevel(k, nowT()).toFixed(2)) }),
       seek(ms) { if (it.state !== 'playing') return null; it.hold = Math.max(0, Math.min(LIVE_AT - 1, Number(ms) || 0)); drawAt(it.hold); return it.hold; },
-      play() { if (it.state !== 'playing') return null; if (it.hold != null) { it.t0 = performance.now() - it.hold; it.hold = null; } kick(); return true; },
+      play() { if (it.state !== 'playing') return null; if (it.hold != null) { it.t0 = performance.now() - it.hold; it.hold = null; it.ready = true; } kick(); return true; },
       skip() { skip(); return it.state; },
     };
   }

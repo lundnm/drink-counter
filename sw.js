@@ -4,10 +4,10 @@
 // signal doesn't stall the launch. Only this app's files and caches.
 
 const PREFIX = 'drink-counter-';
-// v12 cache = brief r11 (new glasses; lighter at rest). Each version's activation
+// v13 cache = brief r12 (the painted opening and its artwork in intro/). Each version's activation
 // deletes the older drink-counter- caches, so no older app.js can be served
 // offline again. The worker never touches localStorage (AC-18).
-const CACHE = `${PREFIX}v12`;
+const CACHE = `${PREFIX}v13`;
 const SHELL = [
   './',
   './style.css',
@@ -19,6 +19,9 @@ const SHELL = [
   './fonts/dc-sans.woff2',
   './fonts/dc-display.woff2',
   './favicon.png',
+  './intro/strips.webp',
+  './intro/head.webp',
+  ...['back', 'mid', 'fore'].flatMap((l) => [0, 1, 2, 3, 4].map((k) => `./intro/${l}${k}.webp`)),
 ];
 const TIMEOUT_MS = 3500;
 const scoped = (p) => new URL(p, self.registration.scope).href;
@@ -44,8 +47,15 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || !req.url.startsWith(self.registration.scope)) return;
-  event.respondWith(networkFirst(event));
+  event.respondWith(req.url.startsWith(scoped('./intro/')) ? artFirst(event) : networkFirst(event));
 });
+
+// The opening's artwork only changes with the cache version, so this version's
+// saved copy is always the right one: no network wait before the show starts.
+async function artFirst(event) {
+  const cache = await caches.open(CACHE);
+  return (await cache.match(event.request, { ignoreSearch: true })) || networkFirst(event);
+}
 
 async function networkFirst(event) {
   const req = event.request;
